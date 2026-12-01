@@ -252,7 +252,8 @@ class MesQualityIf(Base):
     """MES 연계 스테이징 테이블 (mes_quality_if, §7.3).
 
     DB 인터페이스 테이블 방식: 검사결과 식별자+판정 핵심값을 INSERT 하면
-    MES 가 폴링/트리거로 적재한다. 멱등키 = lot+item_code+inspected_at+cam_id.
+    MES 가 폴링/트리거로 적재한다.
+    멱등키 = lot|item_code|inspected_at|cam_id|tube_index (5요소 — 다발의 튜브마다 한 행).
     """
 
     __tablename__ = "mes_quality_if"
@@ -290,6 +291,15 @@ class MesQualityIf(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # ---- AIVIS 내부용(2026-12-01, rest 모드 재시도 상태) — **MES 가 읽는 계약 컬럼이 아니다** ----
+    # retry_count(위) = 행 거부 횟수. 상대 장애(연결 실패·5xx)로는 오르지 않는다.
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status_code: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    # 보류: 행 거부가 MES_MAX_RETRY 를 넘었다. 지우지 않는다(mes_synced=false 로 남는다).
+    held: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         Index("ix_mesif_consumed", "consumed"),

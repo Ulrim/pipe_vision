@@ -93,6 +93,14 @@ class KpiSummary(BaseModel):
         None, ge=0,
         description="MES 가 실제로 받아갔음이 확인된 건수(table: consumed, rest: 실 응답)",
     )
+    # 2026-12-01: 수신 기준 연계율과 합격 판정 기준을 함께 낸다(스테이징 적재 ≠ MES 수신).
+    mes_consumed_rate_pct: Optional[float] = Field(
+        None, description="수신 기준 연계율(%) = MES 수신 확인 건수/전체 × 100",
+    )
+    mes_rate_basis: Optional[str] = Field(
+        None,
+        description="연계율 합격 판정 기준: consumed(MES 수신 확인) | synced(스테이징·전송)",
+    )
     claim_count_ytd: Optional[int] = Field(
         None, ge=0, description="Claim 연 누계(해당 연도 1월~해당 월, 수기 입력 합)"
     )

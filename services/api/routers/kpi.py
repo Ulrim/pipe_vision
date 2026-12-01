@@ -126,7 +126,8 @@ def _compute_summary(period: str, db: Session) -> tuple[KpiSummary, list[Inspect
     # 무엇으로 '연계' 를 셌는지 같이 낸다(점검: "연계율 100% 는 자기 테이블 적재율").
     #  table: mes_synced = 스테이징 적재. MES 가 실제로 가져갔는지는 consumed 로만 안다.
     #  rest : mes_synced = 실제 MES 응답. rest_fake 면 가짜 — 판정에서 뺀다.
-    mes_mode = get_mes_config().effective_mode
+    _mes_cfg = get_mes_config()
+    mes_mode = _mes_cfg.effective_mode
     ids = [r.id for r in all_rows]
     mes_consumed_count = 0
     for i in range(0, len(ids), 500):  # sqlite 변수 상한 회피
@@ -136,6 +137,12 @@ def _compute_summary(period: str, db: Session) -> tuple[KpiSummary, list[Inspect
                 MesQualityIf.inspection_id.in_(chunk), MesQualityIf.consumed.is_(True)
             )
         ).scalar() or 0
+
+    # 수신 기준 연계율(2026-12-01): 스테이징 적재만으로는 MES 가 받았는지 모른다 — MES 폴러가
+    # 죽어도 위 값은 100% 다. 합격 판정 기준은 MES_RATE_BASIS(기본 consumed):
+    #  table → 수신(consumed) 기준, rest → 실제 응답(mes_synced) 기준, rest_fake → 판정 제외.
+    mes_consumed_rate_pct = _rate(mes_consumed_count, stored_count, 100.0)
+    mes_rate_basis = "consumed" if (_mes_cfg.is_table and _mes_cfg.rate_basis == "consumed") else "synced"
 
     proc_times = [r.proc_time_ms for r in rows if r.proc_time_ms is not None]
     avg_proc_time_ms = (sum(proc_times) / len(proc_times)) if proc_times else None
@@ -192,6 +199,8 @@ def _compute_summary(period: str, db: Session) -> tuple[KpiSummary, list[Inspect
         miss_rate_pct=round(_rate(miss_count, total_inspected, 100.0), 3),
         mes_mode=mes_mode,
         mes_consumed_count=int(mes_consumed_count),
+        mes_consumed_rate_pct=round(mes_consumed_rate_pct, 3),
+        mes_rate_basis=mes_rate_basis,
         claim_count_ytd=claim_count_ytd,
         excluded_training_count=excluded_training_count,
     )
