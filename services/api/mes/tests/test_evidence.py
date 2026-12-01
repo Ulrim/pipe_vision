@@ -72,7 +72,7 @@ def test_evidence_counts_match_seed(db, tmp_path):
     assert "| 건수 | 전체 검사 건수 | 12 |" in md and "| 건수 | MES 수신 확인 건수 | 7 |" in md
     assert "| 연계율 | MES 수신 기준 (%) | 58.333 |" in md
     assert "개발 DB(시험 시드)" in md and "기간 중 상대 장애 기록 없음" in md
-    assert "sqlite" in md and "password" not in md.lower()
+    assert f"DB 종류: {db.get_bind().dialect.name}" in md and "password" not in md.lower()
     rows = {(r["구분"], r["항목"]): r["값"]
             for r in csv.DictReader(csv_path.open(encoding="utf-8-sig"))}
     assert rows[("건수", "전체 검사 건수")] == "12"
