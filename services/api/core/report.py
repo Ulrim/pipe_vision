@@ -63,6 +63,9 @@ LABELS: dict[str, tuple[str, str]] = {
     "audited": ("재확인 표본 수 (미검을 알 수 있는 범위)", "Human-reviewed sample"),
     "mes_mode": ("MES 연계 방식", "MES link mode"),
     "mes_consumed": ("MES 수신 확인 건수", "MES consumed (confirmed)"),
+    "mes_staged_rate": ("연계율 — 스테이징·전송 기준 (%)", "Link rate - staged/sent (%)"),
+    "mes_consumed_rate": ("연계율 — MES 수신 기준 (%)", "Link rate - MES consumed (%)"),
+    "mes_rate_basis": ("연계율 합격 판정 기준", "Link rate pass basis"),
     "claim_ytd": ("Claim 연 누계 (건)", "Claims YTD"),
     "lead_time": ("수주출하 리드타임 (일)", "Lead time (days)"),
     "workload": ("검사 작업공수 지수 (구축 전=100)", "Workload index (before=100)"),
@@ -77,6 +80,28 @@ MES_MODE_KO = {
     "rest_fake": "가짜 전송(시험용) — 인수 증빙 아님",
     "rest_unconfigured": "REST 주소 미설정 — 연계 보류",
 }
+#: 연계율 합격 판정 기준 표기(2026-12-01).
+RATE_BASIS_KO = {
+    "consumed": "MES 수신 확인(consumed) 기준",
+    "synced": "스테이징·전송(mes_synced) 기준",
+}
+
+
+def judged_mes_rate(summary) -> Optional[float]:
+    """합격 판정에 쓰는 연계율(%). 가짜 전송이면 None(판정 제외).
+
+    기준이 consumed 면 수신 기준 연계율, 아니면 종전 값(스테이징·전송 기준).
+    예전 요약(필드 없음)은 종전 값으로 판정한다.
+    """
+    if getattr(summary, "mes_mode", None) == "rest_fake":
+        return None
+    if getattr(summary, "mes_rate_basis", None) == "consumed":
+        v = getattr(summary, "mes_consumed_rate_pct", None)
+        if v is not None:
+            return float(v)
+    return summary.storage_mes_rate_pct
+
+
 PROFILE_KO = {
     "plan": "사업계획서·개발지침(CLAUDE.md §1.1)",
     "contract": "협약 성과지표(협약서 원문 대조 필요)",
@@ -299,16 +324,15 @@ def evaluate_targets(
         "shipment_leak_ppm": summary.shipment_leak_ppm,
         "inspection_defect_rate_pct": summary.inspection_defect_rate_pct,
         "auto_inspection_rate_pct": summary.auto_inspection_rate_pct,
-        "storage_mes_rate_pct": summary.storage_mes_rate_pct,
+        # 연계율은 판정 기준(MES_RATE_BASIS)에 따른 값으로 본다 — table 모드 기본은 MES 수신 기준.
+        # 가짜 MES 전송으로 센 연계율은 판정하지 않는다(None) — 증빙이 아니다.
+        "storage_mes_rate_pct": judged_mes_rate(summary),
         "p95_proc_time_ms": pct["p95"],
         # 수기 입력이 없으면 None → 판정보류(0 으로 채우면 "클레임 0 = 합격").
         "claim_count_ytd": summary.claim_count_ytd,
         "lead_time_days": summary.lead_time_days,
         "workload_index": summary.workload_index,
     }
-    # 가짜 MES 전송으로 센 연계율은 판정하지 않는다 — 증빙이 아니다.
-    if getattr(summary, "mes_mode", None) == "rest_fake":
-        actuals["storage_mes_rate_pct"] = None
     out: list[tuple[str, str, str, str, Optional[bool]]] = []
     for key, ko, latin, target_text, rule in kpi_targets():
         val = actuals.get(key)
@@ -336,6 +360,10 @@ def target_actual_text(
         return f"{int(val)}"
     if key == "storage_mes_rate_pct" and getattr(summary, "mes_mode", None) == "rest_fake":
         return f"{float(val):.3f} (가짜 전송 — 증빙 아님)"
+    if key == "storage_mes_rate_pct" and getattr(summary, "mes_rate_basis", None) == "consumed":
+        # 판정은 수신 기준으로 했다 — 그 값을 앞에, 스테이징 기준을 함께 적는다.
+        judged = judged_mes_rate(summary)
+        return f"{float(judged):.3f} (MES 수신 기준 / 스테이징 {float(val):.3f})"
     return f"{float(val):.3f}"
 
 
@@ -560,6 +588,14 @@ def _detail_rows(summary: KpiSummary, korean_ok: bool) -> list[list[str]]:
         [_lab("audited", korean_ok), _fmt_opt(getattr(summary, "audited_count", None))],
         [_lab("mes_mode", korean_ok), mode_txt],
         [_lab("mes_consumed", korean_ok), _fmt_opt(getattr(summary, "mes_consumed_count", None))],
+        # 두 기준을 둘 다 적는다(2026-12-01) — 무엇을 '연계' 로 셌는지가 평가 질문이다.
+        [_lab("mes_staged_rate", korean_ok), f"{summary.storage_mes_rate_pct:.3f}"],
+        [_lab("mes_consumed_rate", korean_ok),
+         _fmt_opt(getattr(summary, "mes_consumed_rate_pct", None), 3)],
+        [_lab("mes_rate_basis", korean_ok),
+         (RATE_BASIS_KO.get(getattr(summary, "mes_rate_basis", None) or "",
+                            getattr(summary, "mes_rate_basis", None) or "-")
+          if korean_ok else (getattr(summary, "mes_rate_basis", None) or "-"))],
         [_lab("claim_ytd", korean_ok), _fmt_opt(getattr(summary, "claim_count_ytd", None))],
         [_lab("lead_time", korean_ok), _fmt_opt(summary.lead_time_days, 1)],
         [_lab("workload", korean_ok), _fmt_opt(summary.workload_index, 1)],

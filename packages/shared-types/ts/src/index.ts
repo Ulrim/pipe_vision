@@ -295,6 +295,10 @@ export interface KpiSummary {
   mes_mode?: string | null;
   /** MES 가 실제로 받아갔음이 확인된 건수. */
   mes_consumed_count?: number | null;
+  /** 수신 기준 연계율(%) = MES 수신 확인 건수/전체 × 100 (2026-12-01). */
+  mes_consumed_rate_pct?: number | null;
+  /** 연계율 합격 판정 기준: consumed(MES 수신 확인) | synced(스테이징·전송). */
+  mes_rate_basis?: string | null;
   /** Claim 연 누계(해당 연도 1월~해당 월). */
   claim_count_ytd?: number | null;
   /** 이 달 수집용 LOT(TRAIN-…) 으로 빠진 건수 — KPI 에 안 들어갔다. */

@@ -179,6 +179,38 @@ export function setActiveStage(
   );
 }
 
+/**
+ * 작업지시 선택 — PUT /master/active/work-order (작업자 권한, 2026-12-02).
+ *
+ * 작업자가 MES 작업지시 목록에서 하나를 고르면 그 품목·LOT·작업지시 번호로 검사 오더를
+ * 바꾼다(셋 다 필수). 검사 모드는 바뀌지 않는다. 404 = 검사 기준정보에 그 품목이 없음.
+ */
+export function selectWorkOrder(body: {
+  item_code: string;
+  lot: string;
+  work_order: string;
+}): Promise<ActiveOrderView> {
+  return request<ActiveOrderView>(
+    "/master/active/work-order",
+    { method: "PUT", body: JSON.stringify(body) },
+    { auth: true },
+  );
+}
+
+/**
+ * 작업지시를 검사기에서 뗀다 — DELETE /master/active/work-order?work_order= (작업자 권한).
+ *
+ * LOT·작업지시 번호만 비운다(품목·모드 유지). 번호를 함께 보내므로 그사이 다른
+ * 작업지시로 바뀌었으면 서버가 건드리지 않는다. 오더가 없으면 null.
+ */
+export function releaseWorkOrder(workOrder: string): Promise<ActiveOrderView | null> {
+  return request<ActiveOrderView | null>(
+    `/master/active/work-order?work_order=${encodeURIComponent(workOrder)}`,
+    { method: "DELETE" },
+    { auth: true },
+  );
+}
+
 export function updateItemSpec(
   itemCode: string,
   body: ItemSpecUpdate,

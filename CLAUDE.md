@@ -84,7 +84,9 @@
 - MES 솔루션 본체 (단, **연계 인터페이스**는 개발 — §7.3)
   - **2026-10-14 범위 확대**: 도입기업에 연계할 MES 가 없어 **품질·생산실적 범위의 MES 를 별도
     서비스로 개발**한다(`services/mes`, `docs/MES.md`) — 수주·작업지시·검사결과 수신·생산실적·
-    출하·클레임·월 KPI. 공정 라우팅·설비 가동·자재/재고·BOM 은 여전히 범위 밖. AIVIS 와는 §7.3
+    출하·클레임·월 KPI. **2026-11-15 재확대(도입기업 결정)**: 기준정보(품목·BOM·공정·라우팅·설비)·
+    공정 진행·자재/재고(수불)·설비 가동률까지 같은 서비스에 넣었다(`docs/MES.md` §11) — 재고는 저장하지
+    않고 수불의 합, 작업지시 완료 → 생산 입고, 출하 → 차감, 공정 시작/완료 → 설비 가동/대기. AIVIS 와는 §7.3
     연계 인터페이스로만 주고받으므로 상용 MES 로 갈아끼워도 AIVIS 는 바뀌지 않는다.
 - 경광등/부저 물리 결선 (단, 이를 **트리거하는 신호 발신 모듈**은 개발)
 
@@ -251,6 +253,11 @@ DB·사진 = Supabase, 검사 = 현장 파이 워커(`AIVIS_STORAGE_BACKEND=api`
   좁히는* 쪽으로 설계했다(위 세 항목 외에는 손댈 수 없음 + 전건 감사 로그).
   `AIVIS_SPEC_EDIT_MIN_ROLE=quality|admin` 은 이 결정을 뒤집는 스위치가 아니라
   현장 정책이 바뀌었을 때 재배포 없이 조이는 비상구다. 기본값은 바꾸지 않는다.
+
+- **라인에서 작업지시 고르기(2026-12-02)**: 작업자 화면(HMI) [작업지시] → MES 작업지시 목록 →
+  `PUT /master/active/work-order`(작업자, `AIVIS_ORDER_SELECT_MIN_ROLE` 로 조임). 같은 원칙 — 셋(품목·LOT·
+  작업지시 번호)을 함께 바꾸는 것뿐, 검사 모드 불변, 전건 감사 로그. 완료·취소하면
+  `DELETE /master/active/work-order` 로 검사기에서 뗀다. 넓은 경로 `PUT /master/active` 는 그대로 품질관리자.
 
 ### M14. 사용자 권한 관리 — `services/api/routers/auth`
 - 계정 등록, **작업자/품질관리자/관리자 권한 구분**, 화면 접근·설정 변경 권한.
@@ -466,6 +473,13 @@ CREATE TABLE sys_log (
   (재확인이 바뀌면 AIVIS 가 행을 `consumed=false` 로 되돌린다). table 모드는 스테이징과 같은 트랜잭션에서
   `mes_synced=true`, 재전송 워치독은 **API 프로세스 안에서** 뜬다(종전엔 어디서도 기동되지 않았다).
   로그인은 하나(MES 가 AIVIS JWT 를 같은 `JWT_SECRET` 으로 검증).
+- **연계 보완(2026-12-01)**: 실패를 가른다 — **상대 장애**(연결 실패·5xx·401/403·주소 미설정)는 배치를 멈추고
+  **주기 단위** 지수 백오프(행은 그대로, 보류 없음), **행 거부**(400·422)는 그 행만 재시도 횟수·다음 시도 시각,
+  `MES_MAX_RETRY` 초과 시 **보류**(삭제 없음, 긴 주기 재시도 + `mes.cli retry-held`·`POST /mes/retry-held`),
+  409 는 성공. 워치독은 차례가 된 행만 고른다(선두 막힘 없음). 상태 `GET /mes/status`. **연계율 합격 판정은
+  table 모드에서 MES 수신(consumed) 기준**(`mes_consumed_rate_pct`, `MES_RATE_BASIS=consumed|synced`) —
+  스테이징 적재만으로 100% 라 하지 않는다. 증빙 `python -m mes.cli evidence`(수집용·데모·가짜 전송은 합계 제외,
+  빈 기간은 0건·산출 불가). 규칙 `docs/MES_INTERFACE.md` §1.2·§6.2·§6.3.
 
 ### 7.4 백엔드 REST API 요약 (`docs/API.md`)
 ```
@@ -480,6 +494,7 @@ CRUD   /master/items            # 기준정보(권한 제한)
 POST   /auth/login  /auth/users
 GET    /logs?category=
 POST   /mes/quality             # MES 연계(또는 DB-table 모드)
+GET    /mes/status  POST /mes/retry-held   # 연계 상태(수신 확인·보류·마지막 오류) · 보류 수동 재전송(관리자) (2026-12-01)
 WS     /ws/live                 # 실시간 검사결과/알람 푸시
 GET    /system/stations         # 카메라별 실시간 현황(파이 여러 대, 대시보드 /live)
 PUT    /inspection/images/{key} # 워커→허브 사진 업로드(서버 내부, 2호기 이상)

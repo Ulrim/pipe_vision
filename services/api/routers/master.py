@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -50,6 +50,15 @@ _SPEC_EDIT_MIN_ROLE = {
     "quality": Role.QUALITY,
     "admin": Role.ADMIN,
 }.get(os.getenv("AIVIS_SPEC_EDIT_MIN_ROLE", "operator").strip().lower(), Role.OPERATOR)
+
+#: 현장에서 작업지시를 고르는 권한(PUT/DELETE /master/active/work-order, 2026-12-02).
+#: 기본 작업자 — 라인에서 작업지시가 바뀔 때마다 품질관리자를 부르면 라인이 선다(오더 교체와 같은 이유).
+#: 범위는 좁다: 품목·LOT·작업지시 번호 셋을 함께 바꾸는 것뿐이고 전건 감사 로그가 남는다.
+_ORDER_SELECT_MIN_ROLE = {
+    "operator": Role.OPERATOR,
+    "quality": Role.QUALITY,
+    "admin": Role.ADMIN,
+}.get(os.getenv("AIVIS_ORDER_SELECT_MIN_ROLE", "operator").strip().lower(), Role.OPERATOR)
 
 # /master/active 는 /master/items CRUD 와 prefix 가 달라 별도 라우터로 둔다
 # (같은 라우터에 넣으면 /master/items/active 가 되어 GET /master/items/{item_code}
@@ -226,6 +235,91 @@ def put_active_order(
             f"master.active {body.item_code} lot={body.lot} "
             f"wo={body.work_order} stage={row.inspection_stage} by={user.username}"
         ),
+        commit=False,
+    )
+    db.commit()
+    db.refresh(row)
+    return _active_out(row)
+
+
+class WorkOrderSelectIn(BaseModel):
+    """작업지시 선택(현장) — 품목·LOT·작업지시 번호 셋 다 있어야 한다."""
+
+    item_code: str = Field(..., min_length=1)
+    lot: str = Field(..., min_length=1)
+    work_order: str = Field(..., min_length=1)
+
+
+@active_router.put("/active/work-order", response_model=ActiveOrderOut)
+def select_work_order(
+    body: WorkOrderSelectIn,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_min_role(_ORDER_SELECT_MIN_ROLE)),
+):
+    """현장에서 작업지시를 고른다(2026-12-02, 작업자 권한).
+
+    작업자 화면(HMI)이 MES 의 작업지시 목록에서 하나를 고르면 그 품목·LOT·작업지시 번호로
+    검사 오더를 바꾼다. 종전엔 `PUT /master/active`(품질관리자)뿐이라, 라인에서 작업지시가
+    바뀔 때마다 사무실 PC 에서 다른 계정으로 눌러야 했다.
+
+    오더 교체(/spec)와 같은 원칙 — **권한을 넓히는 대신 범위를 좁힌다**: 셋 다 있어야 하고
+    (빈 LOT·빈 작업지시로 지울 수 없다), 검사 모드는 건드리지 않으며, 이전값→새값을 감사
+    로그로 남긴다. 조이려면 `AIVIS_ORDER_SELECT_MIN_ROLE=quality|admin`.
+    """
+    item = body.item_code.strip()
+    if not db.get(ItemMaster, item):
+        raise HTTPException(status_code=404, detail="품목 없음(검사 기준정보에 먼저 등록)")
+    row = db.get(ActiveOrder, 1)
+    if not row:
+        row = ActiveOrder(id=1)
+        db.add(row)
+    before = {"item_code": row.item_code, "lot": row.lot, "work_order": row.work_order}
+    row.item_code, row.lot, row.work_order = item, body.lot.strip(), body.work_order.strip()
+    row.updated_by = user.username
+    row.updated_at = datetime.now(timezone.utc)
+    after = {"item_code": row.item_code, "lot": row.lot, "work_order": row.work_order}
+    write_log(
+        db,
+        category=LogCategory.USER,
+        message=(f"master.active.work-order {before['work_order']}→{after['work_order']} "
+                 f"lot={after['lot']} item={after['item_code']} by={user.username}"),
+        payload={"before": before, "after": after},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(row)
+    return _active_out(row)
+
+
+@active_router.delete("/active/work-order", response_model=Optional[ActiveOrderOut])
+def release_work_order(
+    work_order: Optional[str] = None,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_min_role(_ORDER_SELECT_MIN_ROLE)),
+):
+    """작업지시를 검사기에서 뗀다(2026-12-02, 작업자 권한) — 작업지시를 완료·취소했을 때.
+
+    LOT·작업지시 번호만 비운다(품목·검사 모드는 그대로). 안 떼면 끝난 작업지시의 LOT 으로
+    검사 결과가 계속 쌓인다. `work_order` 를 주면 **지금 걸린 것이 그 번호일 때만** 뗀다 —
+    그사이 다른 작업지시로 바뀌었으면 건드리지 않는다. 오더가 없으면 null.
+    """
+    row = db.get(ActiveOrder, 1)
+    if not row:
+        return None
+    if work_order is not None and (row.work_order or "") != work_order:
+        return _active_out(row)
+    if row.lot is None and row.work_order is None:
+        return _active_out(row)
+    before = {"lot": row.lot, "work_order": row.work_order}
+    row.lot, row.work_order = None, None
+    row.updated_by = user.username
+    row.updated_at = datetime.now(timezone.utc)
+    write_log(
+        db,
+        category=LogCategory.USER,
+        message=(f"master.active.work-order release {before['work_order']} "
+                 f"lot={before['lot']} by={user.username}"),
+        payload={"before": before, "after": {"lot": None, "work_order": None}},
         commit=False,
     )
     db.commit()

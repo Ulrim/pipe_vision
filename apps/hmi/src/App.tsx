@@ -23,6 +23,7 @@
  * - 미인증 시 LoginScreen 게이트.
  */
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { InspectionResult } from "@aivis/shared-types";
 import { useLiveSocket } from "@/hooks/useLiveSocket";
 import { CAM_ID } from "@/lib/config";
@@ -40,6 +41,14 @@ import { LoginScreen } from "@/components/LoginScreen";
 import { ImageZoom } from "@/components/ImageZoom";
 import { OrderSetup } from "@/components/OrderSetup";
 import { LiveView } from "@/components/LiveView";
+import { WorkOrderPicker } from "@/components/WorkOrderPicker";
+import {
+  ACTIVE_ORDER_KEY,
+  MES_WORK_ORDERS_KEY,
+  progressText,
+  useActiveOrder,
+  useWorkOrderProgress,
+} from "@/hooks/useWorkOrder";
 
 export default function App() {
   // 전체 로그인 게이트: 세션(토큰)이 없으면 본문 대신 로그인 화면만 렌더.
@@ -64,6 +73,16 @@ function AppShell() {
   // 라이브 뷰 — 설치·점검 때 카메라 위치·초점·노출·검사 영역 맞추기.
   const [liveOpen, setLiveOpen] = useState(false);
   const liveCam = CAM_ID ?? status?.cam_id ?? latest?.cam_id ?? null;
+  // 작업지시 선택 — 라인에서 작업자가 MES 작업지시를 직접 고른다(2026-12-02).
+  const [woOpen, setWoOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const activeOrder = useActiveOrder(CAM_ID);
+  // 진척은 MES 에서 온다 — MES 가 꺼져 있으면 진척만 빠진다(오류를 띄우지 않는다).
+  const woProgress = useWorkOrderProgress(activeOrder?.work_order);
+  const refreshOrder = () => {
+    void queryClient.invalidateQueries({ queryKey: [ACTIVE_ORDER_KEY] });
+    void queryClient.invalidateQueries({ queryKey: [MES_WORK_ORDERS_KEY] });
+  };
   // 공차 밴드를 그리려면 기준정보가 필요하다(검사결과에는 공차가 없다).
   const item = useItemMaster(latest?.item_code);
 
@@ -78,16 +97,40 @@ function AppShell() {
           onClick={() => setLiveOpen(true)}
           disabled={!liveCam}
           data-testid="open-live-view"
-          className="min-h-[72px] rounded-2xl border-4 border-gray-400 bg-white px-8 text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40"
+          className="min-h-[72px] flex-none whitespace-nowrap rounded-2xl border-4 border-gray-400 bg-white px-8 text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40"
         >
           카메라 보기
+        </button>
+        <button
+          type="button"
+          onClick={() => setWoOpen(true)}
+          data-testid="open-work-order"
+          className="flex min-h-[72px] min-w-0 flex-1 flex-col items-start justify-center rounded-2xl border-4 border-gray-400 bg-white px-8 text-left text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40"
+        >
+          {/* 두 줄: 번호·LOT / 진척. 한 줄에 다 넣으면 옆 버튼이 눌려 줄바꿈되고 진척이 잘렸다(1920px 실측). */}
+          <span className="w-full truncate leading-tight">
+            작업지시
+            <span className="ml-3 font-bold text-gray-500" data-testid="work-order-current">
+              {activeOrder?.work_order
+                ? `${activeOrder.work_order} · LOT ${activeOrder.lot ?? "—"}`
+                : "선택 안 됨"}
+            </span>
+          </span>
+          {activeOrder?.work_order && woProgress && (
+            <span
+              className="w-full truncate text-hmi-cap font-bold tabular-nums leading-tight text-gray-600"
+              data-testid="work-order-progress"
+            >
+              양품 {progressText(woProgress)}
+            </span>
+          )}
         </button>
         <button
           type="button"
           onClick={() => setSetupOpen(true)}
           disabled={!item}
           data-testid="open-order-setup"
-          className="min-h-[72px] rounded-2xl border-4 border-gray-400 bg-white px-8 text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40"
+          className="min-h-[72px] flex-none whitespace-nowrap rounded-2xl border-4 border-gray-400 bg-white px-8 text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40"
         >
           오더 설정
           {item && (
@@ -139,6 +182,15 @@ function AppShell() {
 
       {liveOpen && liveCam && (
         <LiveView camId={liveCam} onClose={() => setLiveOpen(false)} />
+      )}
+
+      {woOpen && (
+        <WorkOrderPicker
+          active={activeOrder}
+          onClose={() => setWoOpen(false)}
+          onApplied={refreshOrder}
+          onReleased={refreshOrder}
+        />
       )}
 
       {setupOpen && item && (

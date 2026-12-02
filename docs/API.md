@@ -138,6 +138,8 @@ LOT 이 `AIVIS_TRAINING_LOT_PREFIXES`(API 서버 env, 콤마, 기본 `TRAIN-`, �
 |---|---|---|---|
 | GET | `/logs?category=&limit=&offset=` | quality+ | 로그 조회(inspect/db/mes/error/user) |
 | POST | `/mes/quality` | 내부(서비스 토큰) | REST 모드 MES 연계 수신(멱등키 중복 방지). 2026-10-15 내부 가드 추가 — 종전엔 인증이 없어 공개 서버에서 누구나 연계 표에 행을 넣을 수 있었다 |
+| GET | `/mes/status` | 로그인 사용자 | 연계 상태(2026-12-01): `total`·`synced`·`pending`·`rate`·`mode`·`consumed`·`consumed_rate`·`held`·`oldest_pending_age_s`·`oldest_unconsumed_age_s`(table)·`last_error`·`consecutive_failures`·`effective_mode`·`rate_basis`. 읽는 법 `docs/MES_INTERFACE.md` §6 |
+| POST | `/mes/retry-held` | admin | 보류 행 수동 재전송(2026-12-01) → `{held, attempted, synced, still_held, outage}`. 원인을 고친 뒤에 쓴다 |
 | POST | `/inspection/status` | 내부 | 워커 하트비트. `stage`(현재 검사 모드), 선택 `timings{grab_ms, infer_ms, save_ms, total_ms, per_ea_ms, n, post_ms}`(단계별 처리시간), `waiting`(센서 트리거 대기 — 제품 없음, 촬영 안 함), `lot`(지금 찍는 LOT — 수집용 판단), 선택 `host{…}`(그 파이의 온도·CPU·메모리·디스크·전원 — `/system/stations` 로 나간다) 포함 — HMI 헤더가 첫 결과 전에도 모드를 표시. **카메라별로** 기록되어 `/system/status` 의 `services.workers[]`(`{cam_id, state, last_seen_s, stage}`)에 스테이션마다 한 줄씩 나온다(단일 `services.worker` 는 가장 최근 1대 기준 — 2대 이상이면 `workers` 를 볼 것). 응답 202 `{status, live, capture}` — 라이브 뷰를 보낼지·지금 1장 찍을지(2026-10-20) |
 | GET | `/inspection/stats?item=&from=&to=&cam_id=&stage=&include_training=` | operator+ | 통계 **서버 집계**(2026-10-10, 수집용 LOT 기본 제외): `{total, ng, by_code[{code,count}], monthly[{month(KST), total, ng, defect_rate_pct}]}`. 대시보드 통계 화면용 — 종전 행 5,000건 요청이 목록 상한 2,000건을 넘어 실패하던 버그 수정 |
 | GET | `/inspection/lot-summary?lot=&require=` | operator+ | **LOT 종합 판정**(2026-10-10): 모드(스테이션)별 결과를 LOT 단위로 합친다. `final_verdict` = NG(어느 모드든 NG 1건↑) \| INCOMPLETE(NG 없음 + 거쳐야 할 모드 결과 없음) \| OK \| NONE. `require` 미지정 시 스테이션 설정의 모드 전부. `reasons` 에 모드별 수치("길이 검사 NG 1개 / 20개 (LEN 1)") |
@@ -179,3 +181,20 @@ MES API 는 `docs/MES.md` §6(:8100, 같은 로그인 토큰). AIVIS 쪽 변경:
 `KpiSummary`, `KpiManual`, `UserCreate/Public`, `LoginRequest`, `TokenResponse`, `SysLog`,
 Enum: `DefectCode`, `Verdict`, `Role`, `LogCategory`, `CameraView`.
 Python(`aivis_types`)과 TS(`ts/src/index.ts`)의 필드명/타입은 1:1 일치(자동 검증).
+
+### 2026-12-02 현장 작업지시 선택
+
+| 메서드 | 경로 | 권한 | 설명 |
+|---|---|---|---|
+| PUT | `/master/active/work-order` | operator+ (`AIVIS_ORDER_SELECT_MIN_ROLE`) | 작업지시 선택 `{item_code, lot, work_order}`(셋 다 필수). 검사 모드는 그대로. 404 = 품목 없음. 감사 로그 |
+| DELETE | `/master/active/work-order?work_order=` | operator+ | 검사기에서 뗀다(LOT·작업지시만 비움). `work_order` 를 주면 지금 걸린 것이 그 번호일 때만 |
+
+시각 필드는 DB 종류와 무관하게 **UTC 표시(`+00:00`)가 붙어** 나간다(2026-12-02 — 종전 sqlite 는 표시 없이 나가
+브라우저가 9시간 어긋나게 읽었다).
+
+### 2026-12-01 MES 연계 보완으로 늘어난 응답 필드
+
+- `GET /kpi/summary`: `mes_consumed_rate_pct`(MES 수신 기준 연계율 %), `mes_rate_basis`(`consumed`|`synced` —
+  합격 판정에 쓴 기준). 기존 `storage_mes_rate_pct` 는 그대로(스테이징·전송 기준).
+- `GET /system/status` 의 `inspection`: `mes_held`(보류 건수). 기존 `mes_pending` 은 보류를 포함한다.
+- `POST /mes/quality`: 연계 컬럼 전부를 적재한다(단계·튜브 번호·재확인·크레이트 개수 포함).

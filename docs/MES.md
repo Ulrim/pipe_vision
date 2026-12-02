@@ -3,7 +3,8 @@
 > 결정(2026-10-14): 도입기업에 연계할 MES 가 없다. 그래서 인수 지표 4 "데이터 저장 & MES
 > 연계율 100%" 를 **상대가 실제로 받았는지**로 보일 수 있도록 **품질·생산실적 범위의 MES 를
 > 직접 만든다.** 개발지침 §2.2 는 "MES 솔루션 본체" 를 범위 밖으로 두었으므로, 이것은
-> **범위를 넓힌 결정**이다. 공정 라우팅·설비 가동·자재/재고·BOM 은 여전히 범위 밖이다.
+> **범위를 넓힌 결정**이다. ~~공정 라우팅·설비 가동·자재/재고·BOM 은 여전히 범위 밖이다.~~
+> → **2026-11-15 에 이것들도 넣었다(§11).**
 >
 > 구현: `services/mes`(별도 서비스) · 화면: 대시보드 메뉴 "MES …" · 연계 규격: `docs/MES_INTERFACE.md`
 
@@ -171,8 +172,16 @@ API 와 함께 자동으로 뜬다(`AIVIS_RUN_MES=true`, `MES_PORT=8100`). API v
 - 클라우드 대시보드는 `VITE_MES_API_BASE=https://<mes 주소>` 로 빌드한다(`apps/dashboard/.env.example`).
 
 ### 8.5 스키마 변경
-MES 테이블은 기동 시 `create_all`(없는 테이블만 만든다)로 만든다. 컬럼을 추가하게 되면
-AIVIS 의 `reconcile_sqlite_schema` 처럼 추가 컬럼 보정 또는 Alembic 을 도입한다(현재 v1).
+기동할 때마다 `init_db()` 가 ① 없는 테이블을 만들고(`create_all`) ② **이미 있는 테이블에 빠진
+컬럼을 메운다**(`mes_app/db.py` `reconcile_schema`, 2026-11-15 — sqlite·Postgres 공통). 그래서
+모델에 컬럼을 더하고 새 코드로 올리면 예전 DB 도 그대로 동작한다. 추가한 컬럼은 로그에 남는다.
+
+- 기본값이 있는 NOT NULL 컬럼은 기존 행을 그 기본값으로 채운다. `func.now()` 같은 식 기본값은
+  기존 행에 채우지 않는다(NULL).
+- **기본값 없는 NOT NULL 컬럼은 자동으로 못 더한다**(기존 행을 채울 값이 없다) — 로그에 오류로
+  남고 그 컬럼을 쓰는 기능은 동작하지 않는다. 새 컬럼은 NULL 허용이거나 기본값을 둔다.
+- **추가 컬럼만** 다룬다. 컬럼 삭제·타입 변경·제약 변경이 필요해지면 그때 Alembic 을 들인다
+  (클라우드는 AIVIS 와 같은 DB 라 버전 표를 따로 둬야 한다 — `version_table="mes_alembic_version"`).
 
 ## 9. 이번에 AIVIS 쪽에서 함께 고친 것 (2026-10-14)
 
@@ -187,13 +196,151 @@ AIVIS 의 `reconcile_sqlite_schema` 처럼 추가 컬럼 보정 또는 Alembic �
 | `PUT /master/active` 모드는 보낼 때만 변경 | "검사기에 오더 내리기" 가 전역 검사 모드를 기본값으로 지우지 않게 |
 | REST 연계에 `MES_REST_TOKEN` → `Authorization: Bearer` | MES 수신 토큰 |
 
+### 9.1 연계 보완 (2026-12-01)
+
+중간점검(2026-10-07)에서 "지수 백오프·재시도 상한은 보완 예정" 으로 남긴 항목을 닫았다. 규칙 전체는
+`docs/MES_INTERFACE.md` §1.2·§6.2·§6.3.
+
+| 무엇 | 왜 |
+|---|---|
+| 실패 분류: 상대 장애(연결 실패·5xx·401/403) / 행 거부(400·422) / 409 는 성공 | 종전엔 status ≥ 400 을 전부 같은 실패로 봤다 — 409 도 영원히 재전송했다 |
+| 상대 장애 → 배치 중단 + **주기 단위** 지수 백오프(행은 그대로) | `MES_MAX_RETRY`·`backoff_delay()` 가 정의만 되고 쓰이지 않았다 |
+| 행 거부 → 행마다 재시도 횟수·다음 시도 시각, 상한 초과 시 **보류**(삭제 없음) | 계속 거부당하는 행이 배치를 채우면 rest 연계 전체가 멈췄다(선두 막힘) |
+| 보류 행 긴 주기 재시도 + 수동 재전송(`mes.cli retry-held`, `POST /mes/retry-held`) | 원인을 고친 뒤 다시 보낼 길이 없었다 |
+| `GET /mes/status`, `/system/status` 의 `mes_held` | 현장에서 연계 상태를 볼 수단이 로그뿐이었다 |
+| KPI `mes_consumed_rate_pct` + 판정 기준(`MES_RATE_BASIS`, 기본 수신 기준) | table 모드 연계율이 스테이징 적재율이라 **이 MES 의 폴러가 죽어도 100%** 였다 |
+| table: 오래 안 가져가면 경고(`MES_CONSUME_WARN_S`) | MES 폴러 정지를 AIVIS 쪽에서도 알아챈다 |
+| `POST /mes/quality` 가 연계 컬럼 전부 적재, 멱등키 설명 5요소로 통일 | 경로에 따라 다른 모양의 행이 들어갔다 |
+| 연계율 증빙 출력(`mes.cli evidence`) | 완료보고서 근거 — 수집용·데모·가짜 전송을 합계에서 뺀다 |
+
+신규 환경변수(AIVIS API 쪽): `MES_HELD_RETRY_INTERVAL_S`(600), `MES_CONSUME_WARN_S`(300),
+`MES_RATE_BASIS`(consumed). **이 MES 서비스(`services/mes`)의 코드는 바뀌지 않았다** — 추가된
+연계 테이블 컬럼은 AIVIS 내부용이고, MES 는 표를 반영(reflection)으로 읽으므로 그대로 동작한다.
+
+> **운영에서 확인할 것**: 연계율 판정이 수신 기준이 되었으므로 **이 MES 의 폴러가 실제로 돌고
+> 있어야** 100% 가 나온다(연계현황 화면의 "아직 안 가져간 건수" = 0, `/health` 의
+> `table_intake: true`). 폴러를 끈 구성이라면 `MES_RATE_BASIS=synced` 로 종전 기준을 쓴다.
+
 ## 10. 검증
 
 - `services/mes/tests` — 수신(표시 순서·재확인 재수신·읽는 중 변경·예전 테이블·REST·토큰),
-  생산실적(단계별·재확인·크레이트·작업지시 매칭·미배정 LOT), 출하·클레임·월 KPI, 권한, UTC.
+  생산실적(단계별·재확인·크레이트·작업지시 매칭·미배정 LOT), 출하·클레임·월 KPI, 권한, UTC,
+  예전 DB 컬럼 보정(`test_schema_upgrade.py`), 기준정보·공정 진행·자재/재고·설비 가동(`test_plant.py`).
 - `tests/e2e/test_mes_e2e.py` — **AIVIS → MES 종단**: AIVIS 에 검사결과 적재 → MES 폴링 →
   AIVIS KPI `mes_consumed_count` = 적재 건수, 연계율 100% → 재확인이 MES 실적까지 바뀐다.
   로그인은 AIVIS 토큰 하나.
 - `services/api/tests/test_mes_link.py` — AIVIS 쪽 보강(개수 저장·스테이징 값·재확인 되돌림·
   워치독 기동·KPI 부분 갱신·모드 보존·REST 토큰).
+- `services/api/mes/tests/test_retry.py`·`test_evidence.py`, `services/api/tests/test_mes_hardening.py`
+  — 2026-12-01 연계 보완(실패 분류, 주기 백오프, 단절 복구, 선두 막힘, 보류·수동 재전송, 수신 기준
+  연계율, 상태 API, 증빙 출력). `tests/e2e/test_mes_e2e.py` 에 "MES 정지 → 검사 → 재기동 → 전 건
+  수신, 중복 0"(table·rest).
 - 대시보드 `src/pages/Mes*.test.tsx`, `src/api/mes.test.ts`.
+
+---
+
+## 11. 범위 확대(2026-11-15) — 기준정보·BOM / 공정 진행 / 자재·재고 / 설비 가동
+
+> 결정(2026-11-15, 도입기업): 품질·생산실적에 더해 **MES 전체 범위**를 같은 서비스(`services/mes`)에
+> 넣는다. §1 의 "공정 라우팅·설비 가동·자재/재고·BOM 은 범위 밖" 은 이 결정으로 **대체**된다.
+> AIVIS 와의 연계 인터페이스(§7, `docs/MES_INTERFACE.md`)는 바뀌지 않는다.
+
+### 11.1 화면 (대시보드 메뉴)
+
+| 메뉴 | 경로 | 하는 일 |
+|---|---|---|
+| **MES 기준정보** | `/mes/master` | 품목(원자재·제품·부자재, 안전재고) · BOM(제품 1개당 소요량·손실률) · 공정 · 라우팅(품목별 공정 순서, 공통 `*`) · 설비 |
+| **MES 공정진행** | `/mes/operations` | 작업지시를 고르면 공정별 카드 — 시작·완료(양품·불량 입력)·건너뛰기. 검사 공정은 AIVIS 수치가 자동으로 보인다. 자재 소요·투입(부족 표시) |
+| **MES 자재·재고** | `/mes/stock` | 품목별 현재고(안전재고 미달 경고) · 입고 · 조정 · 수불 이력 |
+| **MES 설비가동** | `/mes/equipment` | 설비별 현재 상태(가동·대기·고장·점검) 전환, 기간별 가동률·고장 횟수·MTTR·MTBF, 상태 이력 |
+
+권한: 조회·공정 시작/완료·설비 상태 전환·입고·자재 투입은 **작업자 이상**(라인에서 하는 일).
+기준정보 등록·수정, 재고 조정, 공정 건너뛰기는 **품질관리자 이상**.
+
+### 11.2 데이터 (모두 `mes_` 접두어)
+
+| 테이블 | 뜻 | 핵심 컬럼 |
+|---|---|---|
+| `mes_item` | 품목 | item_code(PK), 이름, 유형 RAW/FG/SUB, 단위, 안전재고, 사용 여부 |
+| `mes_bom` | BOM | parent_code, component_code(쌍 UNIQUE), qty_per, scrap_pct |
+| `mes_process` | 공정 | code(PK), 이름, 순서, `auto_from_inspection`(검사 공정), 사용 여부. **처음 기동 때 절단·디버링·세척·검사·포장을 넣는다** |
+| `mes_routing` | 라우팅 | item_code(`*` = 공통), seq, process_code, 설비, 표준시간(초/개) |
+| `mes_equipment` | 설비 | code(PK), 이름, 공정, 사용 여부 |
+| `mes_equipment_event` | 설비 상태 구간 | 설비, 상태 RUN/IDLE/DOWN/PM, 사유, 시작, 끝(진행 중이면 NULL), 작업지시 |
+| `mes_wo_operation` | 작업지시의 공정 1개 | wo_id, seq(쌍 UNIQUE), 공정, 설비, PENDING→RUNNING→DONE/SKIPPED, 시작·끝, 양품·불량, 작업자 |
+| `mes_stock_txn` | 수불(재고 이동) 1건 | 시각, 품목, LOT, **부호 있는 수량**, 유형 RECEIPT/ISSUE/PRODUCE/SHIP/ADJUST, 작업지시, 출하, `ref_key`(UNIQUE — 자동 기록의 중복 방지) |
+
+- **재고는 저장하지 않는다** — 현재고 = 수불 수량의 합. 품목 단위로 센다(LOT 은 수불 이력에 남아 추적에 쓴다).
+- **라우팅 찾기**: 그 품목 전용 → 공통(`*`) → 없으면 사용 중인 공정 전부(순서대로).
+- **공정 목록은 작업지시를 만들 때** 라우팅에서 복사한다(그 뒤 라우팅을 바꿔도 진행 중인 지시는 그대로).
+  이 기능 전에 만든 작업지시는 공정진행 화면에서 처음 열 때 만든다.
+
+### 11.3 자동으로 일어나는 일
+
+| 언제 | 무엇 |
+|---|---|
+| 공정 **시작** | 작업지시가 PLANNED 면 RUNNING. 설비를 골랐으면 그 설비가 **가동(RUN)** |
+| 공정 **완료** | 그 설비가 이 작업지시로 가동 중이면 **대기(IDLE)** |
+| **검사결과 수신**(2026-12-02) | 그 작업지시의 **검사 공정**이 대기 중이면 진행 중으로(시작 시각 = 첫 검사, 작업자 "검사기"). 완료는 사람이 한다 |
+| 작업지시 **완료·취소**(2026-12-02) | 진행 중이던 공정을 닫고 그 설비를 대기로 — 검사 공정은 완료, 수량을 못 받은 공정은 건너뜀. 안 닫으면 설비가 끝난 작업지시에 묶여 다음 작업지시가 시작하지 못한다 |
+| 검사기에 걸린 작업지시를 **완료·취소**(2026-12-02) | 화면(대시보드·작업자 화면)이 AIVIS `DELETE /master/active/work-order` 로 검사기에서 뗀다 — LOT·작업지시 번호만 비운다 |
+| 작업지시 **완료(DONE)** | 양품 수량만큼 **생산 입고(PRODUCE)** — 양품 = 생산실적(§4)의 양품, 검사결과가 없으면 마지막으로 완료한 공정의 양품. 완료를 되돌리면 그 입고를 지운다 |
+| **출하** 등록 | 그 수량만큼 **출하(SHIP)** 차감 |
+| 자재 **투입** | BOM 기준 남은 필요량(지시수량 × 소요량 × (1+손실률) − 이미 투입)을 **ISSUE** 로 차감. 재고가 모자라면 409 로 부족 품목을 알려 준다(`allow_negative` 로 강행) |
+
+> 완료 뒤에 재확인으로 양품 수가 바뀌면 생산 입고는 **완료 시점 값**으로 남는다 — 재고 조정(ADJUST)으로 맞춘다.
+
+### 11.3.1 라인에서 작업지시 고르기 (2026-12-02)
+
+현장 작업자는 파이 모니터의 작업자 화면(HMI)만 본다. 종전에는 작업지시를 바꾸려면 사무실 PC 의
+대시보드에서 품질관리자 계정으로 "검사기에 오더 내리기" 를 눌러야 했다.
+
+- 작업자 화면의 **[작업지시]** → MES `GET /work-orders?status=PLANNED,RUNNING` 목록 → 고르면 AIVIS
+  `PUT /master/active/work-order {item_code, lot, work_order}`(작업자 권한).
+- 권한을 넓히는 대신 범위를 좁혔다(오더 교체 `/spec` 과 같은 원칙): 셋 다 있어야 하고, 검사 모드는
+  바뀌지 않으며, 이전값→새값이 감사 로그(`sys_log` category=`user`)에 남는다. 조이려면 AIVIS 의
+  `AIVIS_ORDER_SELECT_MIN_ROLE=quality|admin`.
+- 작업자 화면은 MES 를 대시보드와 같은 규칙으로 찾는다(독립형 = 같은 호스트 `:8100`, 80/443 = `/mes-api`,
+  클라우드 = `VITE_MES_API_BASE`). MES 가 꺼져도 검사 화면은 그대로 돈다.
+- AIVIS 의 검사 기준정보에 그 품목이 없으면 404 — 품목의 기준길이·공차는 MES 가 아니라 AIVIS
+  기준정보가 가진다(두 곳의 품목 코드를 같게 쓴다).
+
+### 11.4 설비 가동률
+
+- 가동률(%) = 가동 ÷ (가동 + 대기 + 고장) × 100. **계획정지(PM)와 기록이 없는 시간은 분모에서 뺀다.**
+- MTTR(분) = 고장 시간 ÷ 고장 횟수, MTBF(분) = 가동 시간 ÷ 고장 횟수(고장이 없으면 비운다).
+- 기간은 KST 날짜(`date_from`~`date_to`, 둘 다 포함, 비우면 오늘). 진행 중인 구간은 지금까지로 센다.
+
+### 11.5 API (`mes_app/routers/master.py`·`shopfloor.py`·`stock.py`·`equipment.py`)
+
+| 메서드 | 경로 | 권한 | 설명 |
+|---|---|---|---|
+| GET | `/items?item_type=&active=` | operator+ | 품목 목록 |
+| POST | `/items` | quality+ | 등록(중복 409) |
+| PATCH | `/items/{item_code}` | quality+ | 수정·사용 중지 |
+| GET | `/bom?parent=` | operator+ | BOM 줄(`parent` 비우면 전체) |
+| PUT | `/bom/{parent_code}` | quality+ | 그 제품의 BOM 을 **통째로 교체** `{lines:[…]}`(빈 목록 = 삭제) |
+| GET | `/processes` | operator+ | 공정 목록(순서대로) |
+| POST | `/processes` | quality+ | 등록 |
+| PATCH | `/processes/{code}` | quality+ | 수정·사용 중지 |
+| GET | `/routings/{item_code}` | operator+ | 그 품목에 **적용되는** 라우팅(`source` 로 전용/공통/공정 전부 구분). `*` = 공통 |
+| PUT | `/routings/{item_code}` | quality+ | 통째로 교체 `{steps:[…]}`(seq 는 10,20,… 자동, 빈 목록 = 전용 라우팅 삭제) |
+| GET | `/equipment` | operator+ | 설비 목록 + 현재 상태 |
+| POST | `/equipment` | quality+ | 등록 |
+| PATCH | `/equipment/{code}` | quality+ | 수정·사용 중지 |
+| POST | `/equipment/{code}/state` | operator+ | 상태 전환 `{state, reason}` — DOWN·PM 은 사유 필수(422). 같은 상태면 그대로 |
+| GET | `/equipment/{code}/events?limit=` | operator+ | 상태 이력(최근 순) |
+| GET | `/equipment-utilization?date_from=&date_to=` | operator+ | 가동률(§11.4) |
+| GET | `/work-orders/{id}/operations` | operator+ | 공정 목록(없으면 라우팅에서 만든다) |
+| POST | `/work-orders/{id}/operations/{op_id}/start` | operator+ | `{equipment_code?, worker?}` |
+| POST | `/work-orders/{id}/operations/{op_id}/complete` | operator+ | `{good_qty?, defect_qty, note?}` — 검사 공정이 아니면 good_qty 필수(422) |
+| POST | `/work-orders/{id}/operations/{op_id}/skip` | quality+ | 건너뛰기 |
+| GET | `/work-orders/{id}/materials` | operator+ | 자재 소요·투입·현재고·부족 |
+| POST | `/work-orders/{id}/materials/issue` | operator+ | 자재 투입(§11.3) → 갱신된 소요표 |
+| GET | `/stock?item_type=` | operator+ | 품목별 현재고(품목 기준정보에 없어도 수불이 있으면 나온다) |
+| GET | `/stock/txns?item_code=&wo_id=&limit=` | operator+ | 수불 이력(최근 순) |
+| POST | `/stock/receipts` | operator+ | 입고 — 품목 기준정보에 있는 품목만(404) |
+| POST | `/stock/adjustments` | quality+ | 조정(부호 있는 수량, 사유 필수, 0 은 422) |
+
+공정 시작·완료·건너뛰기는 **그 작업지시의 공정 목록 전체**를 돌려준다. 재고 부족 409 의 `detail` 은
+문자열("재고 부족: AL-TUBE 6")이다. 그 밖의 응답 모양은 `services/mes/mes_app/schemas.py` 의 "2026-11-15 범위 확대" 아래 클래스 그대로다.
