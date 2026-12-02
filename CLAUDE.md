@@ -254,6 +254,11 @@ DB·사진 = Supabase, 검사 = 현장 파이 워커(`AIVIS_STORAGE_BACKEND=api`
   `AIVIS_SPEC_EDIT_MIN_ROLE=quality|admin` 은 이 결정을 뒤집는 스위치가 아니라
   현장 정책이 바뀌었을 때 재배포 없이 조이는 비상구다. 기본값은 바꾸지 않는다.
 
+- **라인에서 작업지시 고르기(2026-12-02)**: 작업자 화면(HMI) [작업지시] → MES 작업지시 목록 →
+  `PUT /master/active/work-order`(작업자, `AIVIS_ORDER_SELECT_MIN_ROLE` 로 조임). 같은 원칙 — 셋(품목·LOT·
+  작업지시 번호)을 함께 바꾸는 것뿐, 검사 모드 불변, 전건 감사 로그. 완료·취소하면
+  `DELETE /master/active/work-order` 로 검사기에서 뗀다. 넓은 경로 `PUT /master/active` 는 그대로 품질관리자.
+
 ### M14. 사용자 권한 관리 — `services/api/routers/auth`
 - 계정 등록, **작업자/품질관리자/관리자 권한 구분**, 화면 접근·설정 변경 권한.
 

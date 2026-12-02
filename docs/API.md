@@ -182,6 +182,16 @@ MES API 는 `docs/MES.md` §6(:8100, 같은 로그인 토큰). AIVIS 쪽 변경:
 Enum: `DefectCode`, `Verdict`, `Role`, `LogCategory`, `CameraView`.
 Python(`aivis_types`)과 TS(`ts/src/index.ts`)의 필드명/타입은 1:1 일치(자동 검증).
 
+### 2026-12-02 현장 작업지시 선택
+
+| 메서드 | 경로 | 권한 | 설명 |
+|---|---|---|---|
+| PUT | `/master/active/work-order` | operator+ (`AIVIS_ORDER_SELECT_MIN_ROLE`) | 작업지시 선택 `{item_code, lot, work_order}`(셋 다 필수). 검사 모드는 그대로. 404 = 품목 없음. 감사 로그 |
+| DELETE | `/master/active/work-order?work_order=` | operator+ | 검사기에서 뗀다(LOT·작업지시만 비움). `work_order` 를 주면 지금 걸린 것이 그 번호일 때만 |
+
+시각 필드는 DB 종류와 무관하게 **UTC 표시(`+00:00`)가 붙어** 나간다(2026-12-02 — 종전 sqlite 는 표시 없이 나가
+브라우저가 9시간 어긋나게 읽었다).
+
 ### 2026-12-01 MES 연계 보완으로 늘어난 응답 필드
 
 - `GET /kpi/summary`: `mes_consumed_rate_pct`(MES 수신 기준 연계율 %), `mes_rate_basis`(`consumed`|`synced` —
