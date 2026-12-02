@@ -292,6 +292,16 @@ export function putActiveOrder(body: ActiveOrderIn): Promise<ActiveOrder> {
   });
 }
 
+/**
+ * DELETE /master/active/work-order — 작업지시를 검사기에서 뗀다(작업자+, 2026-12-02).
+ * LOT·작업지시 번호만 비운다(품목·검사 모드는 그대로). woNo 를 주면 지금 걸린 것이 그 번호일
+ * 때만 뗀다. 완료·취소한 작업지시의 LOT 으로 검사 결과가 계속 쌓이지 않게 한다.
+ */
+export function releaseWorkOrder(woNo?: string): Promise<ActiveOrder | null> {
+  const qs = woNo ? `?work_order=${encodeURIComponent(woNo)}` : "";
+  return requestJson<ActiveOrder | null>(`/master/active/work-order${qs}`, { method: "DELETE" });
+}
+
 /** DELETE /master/active — 오더 해제(quality+). */
 export function clearActiveOrder(): Promise<void> {
   return requestJson<void>("/master/active", { method: "DELETE" });

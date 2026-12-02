@@ -381,3 +381,29 @@ def test_utilization_math(client):
     # 기간을 안 주면 오늘
     today = client.get("/equipment-utilization", headers=OP).json()
     assert today["date_from"] == today["date_to"] == str(d1)
+
+
+def test_inspection_results_autostart_the_inspect_operation(client):
+    """검사기가 찍기 시작하면 작업지시와 함께 검사 공정도 진행 중이 된다(2026-12-02)."""
+    client.put("/routings/HP12", headers=QA, json={"steps": [
+        {"process_code": "CUT"}, {"process_code": "INSPECT"}, {"process_code": "PACK"}]})
+    wo = _wo(client)
+    assert [o["status"] for o in _ops(client, wo["id"])] == ["PENDING", "PENDING", "PENDING"]
+
+    insert_iface(iface_row(1), iface_row(2))
+    client.post("/intake/poll", headers=QA)
+    cut, insp, pack = _ops(client, wo["id"])
+    assert (cut["status"], insp["status"], pack["status"]) == ("PENDING", "RUNNING", "PENDING")
+    assert insp["started_at"] is not None and insp["worker"] == "검사기"
+    assert (insp["auto_good_qty"], insp["auto_defect_qty"]) == (2, 0)
+    assert client.get(f"/work-orders/{wo['id']}", headers=OP).json()["work_order"]["status"] == "RUNNING"
+
+    # 이미 진행 중이면 다시 건드리지 않는다(시작 시각 유지), 사람이 완료한 뒤에도 되살리지 않는다
+    started = insp["started_at"]
+    insert_iface(iface_row(3))
+    client.post("/intake/poll", headers=QA)
+    assert _ops(client, wo["id"])[1]["started_at"] == started
+    client.post(f"/work-orders/{wo['id']}/operations/{insp['id']}/complete", headers=OP, json={})
+    insert_iface(iface_row(4))
+    client.post("/intake/poll", headers=QA)
+    assert _ops(client, wo["id"])[1]["status"] == "DONE"
