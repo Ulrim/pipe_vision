@@ -24,7 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.base import Base
-from db.types import JsonB, StringArray
+from db.types import JsonB, StringArray, UTCDateTime
 
 
 class ItemMaster(Base):
@@ -47,7 +47,7 @@ class ItemMaster(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     updated_by: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+        UTCDateTime(), server_default=func.now(), onupdate=func.now()
     )
 
 
@@ -71,7 +71,7 @@ class ActiveOrder(Base):
     #: 한 대로 길이→표면→개수를 번갈아 보는 벤치에서 재시작 없이 바꾸는 용도.
     inspection_stage: Mapped[str | None] = mapped_column(Text)
     updated_by: Mapped[str | None] = mapped_column(Text)
-    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class StationConfig(Base):
@@ -90,7 +90,7 @@ class StationConfig(Base):
     cam_id: Mapped[str] = mapped_column(Text, primary_key=True)
     inspection_stage: Mapped[str | None] = mapped_column(Text)
     updated_by: Mapped[str | None] = mapped_column(Text)
-    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class Inspection(Base):
@@ -109,7 +109,7 @@ class Inspection(Base):
     #: 기존 행은 NULL — 단계 구분이 없던 시절의 데이터라 사후 추정하지 않는다.
     inspection_stage: Mapped[str | None] = mapped_column(Text)
     inspected_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
+        UTCDateTime(), nullable=False
     )
     # 배치 내 튜브 순번(0=단일 튜브/현행). 자연키 구성요소(ux_insp_natkey).
     tube_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -212,7 +212,7 @@ class InspectionLabel(Base):
     note: Mapped[str | None] = mapped_column(Text)
     labeled_by: Mapped[str | None] = mapped_column(Text)
     labeled_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        UTCDateTime(), server_default=func.now()
     )
 
 
@@ -240,7 +240,7 @@ class SysLog(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     ts: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        UTCDateTime(), server_default=func.now()
     )
     level: Mapped[str | None] = mapped_column(Text)
     category: Mapped[str | None] = mapped_column(Text)
@@ -266,7 +266,7 @@ class MesQualityIf(Base):
     lot: Mapped[str] = mapped_column(Text, nullable=False)
     item_code: Mapped[str | None] = mapped_column(Text)
     inspected_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
+        UTCDateTime(), nullable=False
     )
     cam_id: Mapped[str] = mapped_column(Text, nullable=False)
     idem_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
@@ -285,21 +285,21 @@ class MesQualityIf(Base):
     count_expected: Mapped[int | None] = mapped_column(Integer)
     # 연계 상태
     consumed: Mapped[bool] = mapped_column(Boolean, default=False)
-    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        UTCDateTime(), server_default=func.now()
     )
-    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     # ---- AIVIS 내부용(2026-12-01, rest 모드 재시도 상태) — **MES 가 읽는 계약 컬럼이 아니다** ----
     # retry_count(위) = 행 거부 횟수. 상대 장애(연결 실패·5xx)로는 오르지 않는다.
-    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_status_code: Mapped[int | None] = mapped_column(Integer)
     last_error: Mapped[str | None] = mapped_column(Text)
     # 보류: 행 거부가 MES_MAX_RETRY 를 넘었다. 지우지 않는다(mes_synced=false 로 남는다).
     held: Mapped[bool | None] = mapped_column(Boolean, default=False)
-    held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    held_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     __table_args__ = (
         Index("ix_mesif_consumed", "consumed"),
