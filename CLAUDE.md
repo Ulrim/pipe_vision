@@ -468,6 +468,13 @@ CREATE TABLE sys_log (
   (재확인이 바뀌면 AIVIS 가 행을 `consumed=false` 로 되돌린다). table 모드는 스테이징과 같은 트랜잭션에서
   `mes_synced=true`, 재전송 워치독은 **API 프로세스 안에서** 뜬다(종전엔 어디서도 기동되지 않았다).
   로그인은 하나(MES 가 AIVIS JWT 를 같은 `JWT_SECRET` 으로 검증).
+- **연계 보완(2026-12-01)**: 실패를 가른다 — **상대 장애**(연결 실패·5xx·401/403·주소 미설정)는 배치를 멈추고
+  **주기 단위** 지수 백오프(행은 그대로, 보류 없음), **행 거부**(400·422)는 그 행만 재시도 횟수·다음 시도 시각,
+  `MES_MAX_RETRY` 초과 시 **보류**(삭제 없음, 긴 주기 재시도 + `mes.cli retry-held`·`POST /mes/retry-held`),
+  409 는 성공. 워치독은 차례가 된 행만 고른다(선두 막힘 없음). 상태 `GET /mes/status`. **연계율 합격 판정은
+  table 모드에서 MES 수신(consumed) 기준**(`mes_consumed_rate_pct`, `MES_RATE_BASIS=consumed|synced`) —
+  스테이징 적재만으로 100% 라 하지 않는다. 증빙 `python -m mes.cli evidence`(수집용·데모·가짜 전송은 합계 제외,
+  빈 기간은 0건·산출 불가). 규칙 `docs/MES_INTERFACE.md` §1.2·§6.2·§6.3.
 
 ### 7.4 백엔드 REST API 요약 (`docs/API.md`)
 ```
@@ -482,6 +489,7 @@ CRUD   /master/items            # 기준정보(권한 제한)
 POST   /auth/login  /auth/users
 GET    /logs?category=
 POST   /mes/quality             # MES 연계(또는 DB-table 모드)
+GET    /mes/status  POST /mes/retry-held   # 연계 상태(수신 확인·보류·마지막 오류) · 보류 수동 재전송(관리자) (2026-12-01)
 WS     /ws/live                 # 실시간 검사결과/알람 푸시
 GET    /system/stations         # 카메라별 실시간 현황(파이 여러 대, 대시보드 /live)
 PUT    /inspection/images/{key} # 워커→허브 사진 업로드(서버 내부, 2호기 이상)

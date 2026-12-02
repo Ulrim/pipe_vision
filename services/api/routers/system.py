@@ -37,7 +37,7 @@ from core.heartbeat import last_seen as heartbeat_last_seen
 from core.report import proc_time_percentiles
 from core.security import CurrentUser, require_min_role
 from db.base import get_db
-from db.models import ActiveOrder, Inspection, ItemMaster, StationConfig, SysLog
+from db.models import ActiveOrder, Inspection, ItemMaster, MesQualityIf, StationConfig, SysLog
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -131,6 +131,7 @@ class InspectionStats(BaseModel):
     p95_proc_time_ms: Optional[float] = None  # 최근 1시간 표본. 없으면 None
     last_inspected_at: Optional[datetime] = None  # 검사 이력 없으면 None
     mes_pending: int  # mes_synced=false 누적 건수(연계 백로그)
+    mes_held: int = 0  # 그중 보류(행 거부가 재시도 상한을 넘음, 2026-12-01) — 사람이 봐야 한다
 
 
 class ActiveOrderInfo(BaseModel):
@@ -396,6 +397,14 @@ def _inspection_stats(db: Session, now: datetime) -> InspectionStats:
         )
     ).scalar()
 
+    # 보류: MES 가 계속 거부해 자동 재시도를 멈춘 행. 0 이 아니면 GET /mes/status 로 사유를 본다.
+    mes_held = db.execute(
+        select(func.count(Inspection.id))
+        .join(MesQualityIf, MesQualityIf.inspection_id == Inspection.id)
+        .where(Inspection.mes_synced.is_(False), MesQualityIf.held.is_(True),
+               not_training(Inspection.lot))
+    ).scalar()
+
     return InspectionStats(
         last_hour=_window_stats(db, hour_ago),
         today=_window_stats(db, today_start(now)),
@@ -403,6 +412,7 @@ def _inspection_stats(db: Session, now: datetime) -> InspectionStats:
         p95_proc_time_ms=pct["p95"],
         last_inspected_at=_as_utc(last_at),
         mes_pending=int(mes_pending or 0),
+        mes_held=int(mes_held or 0),
     )
 
 

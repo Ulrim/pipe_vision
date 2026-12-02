@@ -196,6 +196,31 @@ API 와 함께 자동으로 뜬다(`AIVIS_RUN_MES=true`, `MES_PORT=8100`). API v
 | `PUT /master/active` 모드는 보낼 때만 변경 | "검사기에 오더 내리기" 가 전역 검사 모드를 기본값으로 지우지 않게 |
 | REST 연계에 `MES_REST_TOKEN` → `Authorization: Bearer` | MES 수신 토큰 |
 
+### 9.1 연계 보완 (2026-12-01)
+
+중간점검(2026-10-07)에서 "지수 백오프·재시도 상한은 보완 예정" 으로 남긴 항목을 닫았다. 규칙 전체는
+`docs/MES_INTERFACE.md` §1.2·§6.2·§6.3.
+
+| 무엇 | 왜 |
+|---|---|
+| 실패 분류: 상대 장애(연결 실패·5xx·401/403) / 행 거부(400·422) / 409 는 성공 | 종전엔 status ≥ 400 을 전부 같은 실패로 봤다 — 409 도 영원히 재전송했다 |
+| 상대 장애 → 배치 중단 + **주기 단위** 지수 백오프(행은 그대로) | `MES_MAX_RETRY`·`backoff_delay()` 가 정의만 되고 쓰이지 않았다 |
+| 행 거부 → 행마다 재시도 횟수·다음 시도 시각, 상한 초과 시 **보류**(삭제 없음) | 계속 거부당하는 행이 배치를 채우면 rest 연계 전체가 멈췄다(선두 막힘) |
+| 보류 행 긴 주기 재시도 + 수동 재전송(`mes.cli retry-held`, `POST /mes/retry-held`) | 원인을 고친 뒤 다시 보낼 길이 없었다 |
+| `GET /mes/status`, `/system/status` 의 `mes_held` | 현장에서 연계 상태를 볼 수단이 로그뿐이었다 |
+| KPI `mes_consumed_rate_pct` + 판정 기준(`MES_RATE_BASIS`, 기본 수신 기준) | table 모드 연계율이 스테이징 적재율이라 **이 MES 의 폴러가 죽어도 100%** 였다 |
+| table: 오래 안 가져가면 경고(`MES_CONSUME_WARN_S`) | MES 폴러 정지를 AIVIS 쪽에서도 알아챈다 |
+| `POST /mes/quality` 가 연계 컬럼 전부 적재, 멱등키 설명 5요소로 통일 | 경로에 따라 다른 모양의 행이 들어갔다 |
+| 연계율 증빙 출력(`mes.cli evidence`) | 완료보고서 근거 — 수집용·데모·가짜 전송을 합계에서 뺀다 |
+
+신규 환경변수(AIVIS API 쪽): `MES_HELD_RETRY_INTERVAL_S`(600), `MES_CONSUME_WARN_S`(300),
+`MES_RATE_BASIS`(consumed). **이 MES 서비스(`services/mes`)의 코드는 바뀌지 않았다** — 추가된
+연계 테이블 컬럼은 AIVIS 내부용이고, MES 는 표를 반영(reflection)으로 읽으므로 그대로 동작한다.
+
+> **운영에서 확인할 것**: 연계율 판정이 수신 기준이 되었으므로 **이 MES 의 폴러가 실제로 돌고
+> 있어야** 100% 가 나온다(연계현황 화면의 "아직 안 가져간 건수" = 0, `/health` 의
+> `table_intake: true`). 폴러를 끈 구성이라면 `MES_RATE_BASIS=synced` 로 종전 기준을 쓴다.
+
 ## 10. 검증
 
 - `services/mes/tests` — 수신(표시 순서·재확인 재수신·읽는 중 변경·예전 테이블·REST·토큰),
@@ -206,6 +231,10 @@ API 와 함께 자동으로 뜬다(`AIVIS_RUN_MES=true`, `MES_PORT=8100`). API v
   로그인은 AIVIS 토큰 하나.
 - `services/api/tests/test_mes_link.py` — AIVIS 쪽 보강(개수 저장·스테이징 값·재확인 되돌림·
   워치독 기동·KPI 부분 갱신·모드 보존·REST 토큰).
+- `services/api/mes/tests/test_retry.py`·`test_evidence.py`, `services/api/tests/test_mes_hardening.py`
+  — 2026-12-01 연계 보완(실패 분류, 주기 백오프, 단절 복구, 선두 막힘, 보류·수동 재전송, 수신 기준
+  연계율, 상태 API, 증빙 출력). `tests/e2e/test_mes_e2e.py` 에 "MES 정지 → 검사 → 재기동 → 전 건
+  수신, 중복 0"(table·rest).
 - 대시보드 `src/pages/Mes*.test.tsx`, `src/api/mes.test.ts`.
 
 ---

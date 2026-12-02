@@ -9,7 +9,7 @@ rest 모드에서 외부 MES 로 검사 핵심값을 POST 한다. 멱등키를 �
 
 외부 엔드포인트 미설정(MES_REST_URL 없음)이면 **연계를 보류**한다
 (UnconfiguredMesTransport — 매번 실패 → 행은 mes_synced=false 로 남고 워치독이
-주소가 생길 때까지 재시도). 2026-10-10 점검 전에는 이때 가짜 전송이 자동으로
+주소가 생길 때까지 재시도, 상대 장애로 분류). 2026-10-10 점검 전에는 이때 가짜 전송이 자동으로
 켜져 연계율이 MES 와 무관하게 100% 로 나왔다. 가짜 전송은 이제
 MES_REST_FAKE=true 로 **명시해야** 쓰이고, KPI 에 'rest_fake' 로 표시된다.
 """
@@ -19,12 +19,45 @@ from abc import ABC, abstractmethod
 from typing import Any, Mapping
 
 
-class MesTransportError(Exception):
-    """MES 전송 실패. 워치독/재시도 큐가 이 예외를 잡아 재시도한다."""
+#: 실패 종류(2026-12-01, docs/MES_INTERFACE.md §1.2).
+#:  transport — 상대 장애·설정 오류(연결 실패, 타임아웃, 408, 429, 5xx, 401, 403, 주소 미설정).
+#:              어느 행을 보내도 같은 결과다 → 그 주기의 배치를 멈추고 주기 단위로 물러선다.
+#:              행의 재시도 횟수는 올리지 않는다(상대가 죽었다고 행이 보류되면 안 된다).
+#:  row       — 행 거부(그 밖의 4xx: 400, 404, 422 …). 이 행만의 문제다 → 행 단위 재시도·보류.
+KIND_TRANSPORT = "transport"
+KIND_ROW = "row"
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+#: 상대 장애로 보는 상태코드(5xx 는 범위로 따로 본다).
+_TRANSPORT_STATUS = {401, 403, 408, 429}
+
+
+def classify_status(status: int | None) -> str:
+    """응답 상태코드 → 실패 종류. None(응답 없음)은 상대 장애."""
+    if status is None or status >= 500 or status in _TRANSPORT_STATUS:
+        return KIND_TRANSPORT
+    return KIND_ROW
+
+
+class MesTransportError(Exception):
+    """MES 전송 실패. kind 로 상대 장애(transport)와 행 거부(row)를 가른다."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        kind: str = KIND_TRANSPORT,
+        body: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.kind = kind
+        #: 응답 본문 앞부분(행 거부 사유 기록용, 최대 500자).
+        self.body = (body or "")[:500] or None
+
+    @property
+    def is_transport(self) -> bool:
+        return self.kind == KIND_TRANSPORT
 
 
 class MesTransport(ABC):
@@ -79,13 +112,25 @@ class HttpxMesTransport(MesTransport):
         try:
             client = self._get_client()
             resp = client.post(self.url, json=body, headers=headers)
-        except Exception as exc:  # 네트워크/타임아웃 등
-            raise MesTransportError(f"MES REST 전송 실패: {exc}") from exc
+        except Exception as exc:  # 네트워크/타임아웃 등 — 상대 장애
+            raise MesTransportError(f"MES REST 전송 실패: {exc}", kind=KIND_TRANSPORT) from exc
 
         status = getattr(resp, "status_code", None)
+        if status == 409:
+            # 이미 받은 건이다(멱등키 중복) — 실패가 아니다. 종전엔 실패로 남아 영원히 다시 보냈다.
+            return {"status": "duplicate", "http_status": 409}
         if status is None or status >= 400:
+            kind = classify_status(status)
+            try:
+                text = str(getattr(resp, "text", "") or "")
+            except Exception:
+                text = ""
+            hint = ""
+            if status in (401, 403):
+                hint = " — MES_REST_TOKEN(수신 토큰)과 권한을 확인하세요"
             raise MesTransportError(
-                f"MES REST 비정상 응답 status={status}", status_code=status
+                f"MES REST 비정상 응답 status={status}{hint}",
+                status_code=status, kind=kind, body=text,
             )
         try:
             return resp.json()
@@ -101,8 +146,10 @@ class FakeMesTransport(MesTransport):
     """통합 전/테스트용 인메모리 전송.
 
     - 전송된 멱등키를 sent[] 에 기록(멱등 검증).
-    - fail_times>0 이면 그 횟수만큼 MesTransportError(재시도 검증).
-    - fail_keys 에 든 멱등키는 항상 실패(영구 실패 → 최대 재시도 검증).
+    - fail_times>0 이면 그 횟수만큼 상대 장애(일시 실패 → 복구 검증).
+    - down=True 인 동안은 계속 상대 장애(단절 구간 검증). down_status 로 상태코드 지정.
+    - fail_keys / reject_keys 에 든 멱등키는 항상 **행 거부**(422) — 재시도 상한·보류 검증.
+    - duplicate_keys 에 든 멱등키는 409 와 같은 '이미 받음' 응답.
     """
 
     def __init__(
@@ -110,19 +157,36 @@ class FakeMesTransport(MesTransport):
         *,
         fail_times: int = 0,
         fail_keys: set[str] | None = None,
+        reject_keys: set[str] | None = None,
+        reject_status: int = 422,
+        duplicate_keys: set[str] | None = None,
+        down: bool = False,
+        down_status: int | None = None,
     ) -> None:
         self.sent: list[dict[str, Any]] = []
         self.calls: int = 0
         self._fail_times = fail_times
-        self._fail_keys = fail_keys or set()
+        self.reject_keys: set[str] = set(fail_keys or set()) | set(reject_keys or set())
+        self.reject_status = reject_status
+        self.duplicate_keys: set[str] = set(duplicate_keys or set())
+        self.down = down
+        self.down_status = down_status
 
     def send(self, payload: Mapping[str, Any], *, idem_key: str) -> dict[str, Any]:
         self.calls += 1
-        if idem_key in self._fail_keys:
-            raise MesTransportError(f"강제 영구 실패: {idem_key}")
+        if self.down:
+            raise MesTransportError("강제 단절(상대 장애)", status_code=self.down_status,
+                                    kind=KIND_TRANSPORT)
         if self._fail_times > 0:
             self._fail_times -= 1
-            raise MesTransportError("강제 일시 실패(재시도 검증)")
+            raise MesTransportError("강제 일시 실패(재시도 검증)", kind=KIND_TRANSPORT)
+        if idem_key in self.reject_keys:
+            raise MesTransportError(
+                f"강제 행 거부: {idem_key}", status_code=self.reject_status,
+                kind=KIND_ROW, body="rejected by fake transport",
+            )
+        if idem_key in self.duplicate_keys:
+            return {"status": "duplicate", "http_status": 409, "idem_key": idem_key}
         # 멱등: 동일 키 재전송이면 중복으로 표시하되 성공 처리.
         duplicate = any(s["idem_key"] == idem_key for s in self.sent)
         record = {"idem_key": idem_key, "payload": dict(payload)}
@@ -144,5 +208,6 @@ class UnconfiguredMesTransport(MesTransport):
     def send(self, payload: Mapping[str, Any], *, idem_key: str) -> dict[str, Any]:
         raise MesTransportError(
             "MES_REST_URL 미설정 — 연계 보류(주소를 설정하면 워치독이 재전송한다). "
-            "시험용 가짜 전송은 MES_REST_FAKE=true"
+            "시험용 가짜 전송은 MES_REST_FAKE=true",
+            kind=KIND_TRANSPORT,  # 주소가 생기면 밀린 것이 전부 나가야 한다 — 행을 보류하지 않는다
         )
