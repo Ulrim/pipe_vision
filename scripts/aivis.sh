@@ -6,7 +6,7 @@
 #   bash scripts/aivis.sh              # 번호 선택 메뉴
 #   bash scripts/aivis.sh <명령>       # 자동화/원격용 직접 실행
 #
-# 명령: start | stop | restart | status | monitor | update | logs | urls | backup | help
+# 명령: start | stop | restart | status | monitor | update | logs | urls | backup | selftest | help
 #
 # 환경변수(선택):
 #   AIVIS_HOME=/var/lib/aivis   데이터 루트(로그·PID 저장)
@@ -199,6 +199,12 @@ cmd_update() {
   bash "$SCRIPT_DIR/aivis-update.sh" "$@"
 }
 
+# 자체 점검(2026-12-03) — 검사기 + MES 를 임시 폴더·다른 포트에 따로 띄워 수주부터 출하까지 돌려 본다.
+# 운영 DB·운영 포트·카메라는 건드리지 않는다(시뮬레이터). 업데이트 뒤에 한 번 돌려 보면 된다.
+cmd_selftest() {
+  python3 "$SCRIPT_DIR/aivis-selftest.py" "$@"
+}
+
 cmd_logs() {
   if has_systemd; then
     say "로그를 표시합니다(최근 100줄 + 실시간). 종료하려면 Ctrl+C."
@@ -261,6 +267,7 @@ AIVIS 통합 조작
   logs      로그 보기(실시간)
   urls      접속 주소 표시
   backup    검사 DB 백업(지금 1회). 보관 위치 AIVIS_BACKUP_DIR(기본 $AIVIS_HOME/backups)
+  selftest  자체 점검 — 검사기+MES 를 따로 띄워 수주~출하를 돌려 본다(운영 데이터·카메라 안 건드림, 약 1분)
   menu      번호 선택 메뉴 강제 실행
   help      이 도움말
 
@@ -341,6 +348,7 @@ case "$CMD" in
   logs)    cmd_logs ;;
   urls)    show_urls ;;
   backup)  cmd_backup ;;
+  selftest) cmd_selftest "$@" ;;
   menu)    menu ;;
   help|-h|--help) usage ;;
   "")

@@ -93,6 +93,11 @@ jobs:
             echo "No Python tests yet; skipping pytest."
           fi
 
+      # 현장 자체 점검(2026-12-03): 독립형 런처가 띄운 **실제 프로세스**(API·MES·시뮬레이터 워커)로
+      # 수주→검사→MES→출하를 한 바퀴. TestClient 로는 안 보이는 런처·포트·워커 전환·MES 폴러를 잡는다.
+      - name: Field self-test (실제 프로세스, 약 1분)
+        run: python scripts/aivis-selftest.py
+
   # ---------------- Python on PostgreSQL 16 (클라우드 운영 DB와 같은 엔진) ----------------
   # 기본 시험은 sqlite 다. 클라우드(Supabase Postgres)에서만 나는 문제 — 마이그레이션,
   # TEXT[]/JSONB, 시간대 — 를 미리 잡으려고 같은 시험을 Postgres 로 한 번 더 돌린다(2026-10-15).
