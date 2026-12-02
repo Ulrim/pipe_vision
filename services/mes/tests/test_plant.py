@@ -407,3 +407,32 @@ def test_inspection_results_autostart_the_inspect_operation(client):
     insert_iface(iface_row(4))
     client.post("/intake/poll", headers=QA)
     assert _ops(client, wo["id"])[1]["status"] == "DONE"
+
+
+def test_finishing_work_order_closes_running_operations_and_frees_equipment(client):
+    """작업지시를 완료하면 진행 중 공정이 닫히고 설비가 풀린다 — 다음 작업지시가 그 설비를 쓸 수 있다."""
+    client.post("/equipment", headers=QA, json={"code": "SAW-1", "name": "톱 절단기 1"})
+    client.put("/routings/*", headers=QA, json={"steps": [
+        {"process_code": "CUT", "equipment_code": "SAW-1"}, {"process_code": "INSPECT"},
+        {"process_code": "PACK"}]})
+    a, b = _wo(client), _wo(client, lot="L-2")
+    a_cut = _ops(client, a["id"])[0]
+    client.post(f"/work-orders/{a['id']}/operations/{a_cut['id']}/start", headers=OP, json={})
+    insert_iface(iface_row(1))
+    client.post("/intake/poll", headers=QA)            # 검사 공정 자동 진행 중
+    assert [o["status"] for o in _ops(client, a["id"])] == ["RUNNING", "RUNNING", "PENDING"]
+
+    client.patch(f"/work-orders/{a['id']}", headers=OP, json={"status": "DONE"})
+    cut, insp, pack = _ops(client, a["id"])
+    assert (cut["status"], insp["status"], pack["status"]) == ("SKIPPED", "DONE", "PENDING")
+    assert "수량 미입력" in cut["note"] and cut["ended_at"] and insp["ended_at"]
+    eq = client.get("/equipment", headers=OP).json()[0]
+    assert (eq["state"], eq["wo_no"]) == ("IDLE", None)
+
+    b_cut = _ops(client, b["id"])[0]
+    r = client.post(f"/work-orders/{b['id']}/operations/{b_cut['id']}/start", headers=OP, json={})
+    assert r.status_code == 200, "앞 작업지시가 설비를 붙잡고 있지 않다"
+    # 취소도 같다(검사 공정까지 건너뜀으로)
+    client.patch(f"/work-orders/{b['id']}", headers=OP, json={"status": "CANCELLED"})
+    assert _ops(client, b["id"])[0]["status"] == "SKIPPED"
+    assert client.get("/equipment", headers=OP).json()[0]["state"] == "IDLE"

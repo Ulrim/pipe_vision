@@ -138,6 +138,13 @@ describe("App 통합 (WS → 카드 / NG 알람 / 재확인 PATCH)", () => {
           headers: { "Content-Type": "image/jpeg" },
         });
       }
+      // 기준정보·현재 오더 조회(화면이 스스로 읽는 것)는 재확인 호출로 세지 않는다.
+      if (url.includes("/master/")) {
+        return new Response(JSON.stringify({ detail: "없음" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       reviewMock();
       expect(url).toContain("/inspection/77/review");
       expect(init?.method).toBe("PATCH");

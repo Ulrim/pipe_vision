@@ -83,3 +83,33 @@ export function resolveCamId(
 }
 
 export const CAM_ID: string | null = resolveCamId();
+
+/** 독립형 MES 포트(services/mes 기본 — `uvicorn mes_app.main:app --port 8100`). */
+const DEFAULT_MES_PORT = 8100;
+
+/**
+ * MES API base URL — 대시보드(apps/dashboard/src/lib/env.ts resolveMesBase)와 **같은 규칙**.
+ *
+ * MES 는 AIVIS API 와 별도 프로세스(services/mes)다. 작업자 화면은 작업지시 목록을
+ * 여기서 읽는다(2026-12-02 작업지시 선택).
+ * 1) VITE_MES_API_BASE 가 **명시**되면 그대로(후행 / 제거, 빈 문자열도 허용).
+ * 2) 미지정 + 포트 80/443/없음(역프록시 배포) → "/mes-api". 프록시에 이 경로가 없으면
+ *    SPA 의 index.html 이 돌아오는데, requestMes 가 "MES 서버에 연결할 수 없습니다" 로 바꾼다.
+ * 3) 그 외(독립형 파이 :5173 등) → 같은 호스트의 :8100.
+ */
+export function resolveMesBase(
+  raw: string | undefined = import.meta.env?.VITE_MES_API_BASE as string | undefined,
+  loc: { protocol: string; hostname: string; port: string } | undefined =
+    typeof window !== "undefined" ? window.location : undefined,
+): string {
+  if (raw !== undefined) return raw.replace(/\/$/, "");
+  if (loc?.hostname) {
+    if (loc.port === "" || loc.port === "80" || loc.port === "443") {
+      return "/mes-api"; // 프록시 배포(80/443) = 역프록시 경로.
+    }
+    return `${loc.protocol}//${loc.hostname}:${DEFAULT_MES_PORT}`;
+  }
+  return "/mes-api"; // 비브라우저 폴백 = 역프록시 경로.
+}
+
+export const MES_BASE: string = resolveMesBase();

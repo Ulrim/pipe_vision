@@ -80,6 +80,35 @@ def ensure_operations(db: Session, wo: WorkOrder) -> list[WoOperation]:
     return list(db.execute(q).scalars())
 
 
+def close_open_operations(db: Session, wo: WorkOrder, user: Optional[str]) -> int:
+    """작업지시가 완료·취소됐을 때 진행 중이던 공정을 닫는다. 닫은 공정 수. 커밋은 부른 쪽.
+
+    - 그 공정이 쓰던 설비가 이 작업지시로 가동 중이면 대기로.
+    - 검사 공정(auto_from_inspection)은 완료로 — 수량은 검사결과에서 읽는다.
+    - 그 밖의 진행 중 공정은 수량을 받지 못했으므로 건너뜀(SKIPPED)으로 닫는다. 대기 중이던 공정은
+      하지 않은 것이므로 그대로 둔다.
+    """
+    auto = {p.code for p in db.execute(
+        select(Process).where(Process.auto_from_inspection.is_(True))).scalars()}
+    now = now_utc()
+    closed = 0
+    for op in db.execute(
+        select(WoOperation).where(WoOperation.wo_id == wo.id, WoOperation.status == "RUNNING")
+    ).scalars():
+        if op.equipment_code:
+            cur = open_event(db, op.equipment_code)
+            if cur is not None and cur.state == "RUN" and cur.wo_id == wo.id:
+                set_state(db, op.equipment_code, "IDLE", user=user)
+        if op.process_code in auto and wo.status == "DONE":
+            op.status = "DONE"
+        else:
+            op.status = "SKIPPED"
+            op.note = (op.note + " · " if op.note else "") + "작업지시 종료로 닫힘(수량 미입력)"
+        op.ended_at = now
+        closed += 1
+    return closed
+
+
 # ---- 재고 --------------------------------------------------------------------------
 
 def on_hand(db: Session, item_code: str) -> float:
