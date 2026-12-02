@@ -18,7 +18,7 @@ if str(_SERVICES_DIR) not in sys.path:
 
 from vision.multi import batch as batch_mod  # noqa: E402
 from vision.multi import ridge_check  # noqa: E402
-from vision.multi.ridge_check import RidgeCheck, RidgeChecker, decide, line_pieces, quad_seg  # noqa: E402
+from vision.multi.ridge_check import RidgeCheck, RidgeChecker, decide, line_pieces, line_tubes, quad_seg  # noqa: E402
 
 from .test_light_background import _draw_tube, _item, _rows, _scene  # noqa: E402
 
@@ -92,6 +92,34 @@ def test_line_without_body_is_not_added():
     assert not res.added
 
 
+def test_mostly_unsupported_cells_trigger_recount():
+    """셈 칸의 절반이 무늬(중심선 없음) → 칸을 버리고 중심선으로 다시 센다(배경 무늬를 센 경우)."""
+    ridge, body = _maps(BUNDLE)
+    fake = [BUNDLE[-1] + 4 + 8 * k for k in range(1, 7)]   # 철판 결을 센 칸 6개
+    res = decide(ridge, body, _segs(BUNDLE + fake))
+    assert res.replaced is not None and len(res.replaced) == 6
+    assert res.unsupported == pytest.approx(0.5)
+    assert "다시 셌다" in res.note() and res.info()["replaced"] == 6
+
+
+def test_recount_only_when_edits_off():
+    """어두운 배경(edits=False): 맨 바깥 칸 빼기·더하기는 하지 않고 다시 세기만 본다."""
+    ridge, body = _maps(BUNDLE + [230])
+    res = decide(ridge, body, _segs(BUNDLE + [BUNDLE[-1] + 8]), edits=False)
+    assert not res.changed
+
+
+def test_line_tubes_joins_broken_lines_and_drops_doubles():
+    """한 튜브의 중심선이 끊기거나(같은 줄 두 조각) 겹선이면 하나로 센다."""
+    ridge, body = _maps(BUNDLE)
+    ridge[110:118, :] = 0                                   # 모든 선을 가운데서 끊는다
+    r2, _ = _maps([BUNDLE[0] + 2], y0=60, y1=180)           # 첫 선 옆 겹선
+    segs = line_tubes(np.maximum(ridge, r2 * 0.95))
+    assert len(segs) == 6
+    xs = sorted(round(float(0.5 * (a[0] + b[0]))) for a, b, _w in segs)
+    assert all(abs(x - t) <= 2 for x, t in zip(xs, BUNDLE))
+
+
 def test_short_fragment_is_not_added():
     ridge, body = _maps(BUNDLE)
     r2, b2 = _maps([230], y0=100, y1=130)                   # 칸 길이의 0.19
@@ -106,8 +134,9 @@ class _Stub:
         self.fn = fn
         self.calls = 0
 
-    def check(self, bgr, quads, *, ref_side=None):
+    def check(self, bgr, quads, *, ref_side=None, edits=True):
         self.calls += 1
+        self.edits = edits
         assert ref_side == 1700                              # 돌리기 전 원본 긴 변
         return self.fn(quads)
 
@@ -163,6 +192,27 @@ def test_added_tube_is_measured_like_the_others(monkeypatch):
     b = batch_mod.inspect_batch(frame, _item(6), axis="auto", expected_count=6, stage="CUT_LENGTH")
     assert b.count_detected == 6 and b.tubes[-1].length_mm is not None
     assert b.tubes[-1].length_mm == pytest.approx(ref.tubes[-1].length_mm, abs=0.5)
+
+
+def _dark_frame(n=5):
+    img = np.full((1300, 1700), 22.0)
+    for i, (cx, cy) in enumerate(_rows(n=n, gap=150.0, cy0=330.0)):
+        _draw_tube(img, cx, cy, 0.0, seed=100 + i)
+    g = np.clip(img, 0, 255).astype(np.uint8)
+    return np.dstack([g, g, g])
+
+
+def test_dark_background_recount_only_when_suspect(monkeypatch):
+    """어두운 배경: 셈이 오더 개수와 다를 때만 모델을 보고, 그때도 '다시 세기'만(edits=False)."""
+    def fn(quads):
+        a, b, w = quad_seg(np.asarray(quads[0]))
+        return RidgeCheck(unsupported=0.5, replaced=[(a, b, w), (a + [0, 150.0], b + [0, 150.0], w)])
+    stub = _Stub(fn)
+    monkeypatch.setattr(batch_mod, "ridge_checker", lambda: stub)
+    b = batch_mod.inspect_batch(_dark_frame(), _item(6), axis="auto", expected_count=6, stage="CUT_LENGTH")
+    assert stub.calls == 1 and stub.edits is False
+    assert b.count_detected == 2 and b.ridge_check["replaced"] == 2
+    assert any("다시 셌다" in n for n in b.notes)
 
 
 def test_dark_background_not_checked(monkeypatch):

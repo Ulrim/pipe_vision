@@ -384,57 +384,81 @@ def _dense_bundle(frame: np.ndarray, axis: str, area: Optional[InspectArea], *,
     return bundle, canon, to_view
 
 
+def _measure_segment(frame: np.ndarray, a, b, wd: float, idx: int, *, nprep: FramePrep, pipe: InspectionPipeline,
+                     item, stage: Optional[str], rotation: float, uncertain: bool) -> TubeResult:
+    """중심선 세그먼트(frame 좌표) 하나를 띠로 펴서 단일 파이프라인으로 잰다."""
+    a_, b_ = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    length = float(np.linalg.norm(b_ - a_))
+    margin = max(4 * END_MARGIN_PX, int(0.08 * length))
+    crop, mask, _length, cen, d = ribbon_crop(frame, a_, b_, 0.6 * wd, margin=margin)
+    ctx = CropContext(prep=nprep, origin=0.0, direction=1, mask=mask)
+    vr, crop_span = pipe.run_with_geometry(crop, item, stage=stage, crop=ctx)
+    nv = np.array([-d[1], d[0]]) * 0.5 * wd
+    quad = [tuple(map(float, p)) for p in (a_ + nv, b_ + nv, b_ - nv, a_ - nv)]
+    xs, ys = [q[0] for q in quad], [q[1] for q in quad]
+    roi = TubeROI(index=idx, x0=int(np.floor(min(xs))), y0=int(np.floor(min(ys))),
+                  x1=int(np.ceil(max(xs))), y1=int(np.ceil(max(ys))), confidence=0.5 if uncertain else 1.0)
+    tube = _tube_from_verdict(idx, roi, vr, None)
+    tube.quad = quad
+    if crop_span is not None and crop_span.valid:
+        half = 0.5 * crop.shape[1]
+        pa = cen + (crop_span.left_x - half) * d
+        pb = cen + (crop_span.right_x - half) * d
+        tube.axis_line = ((float(pa[0]), float(pa[1])), (float(pb[0]), float(pb[1])))
+    tube.rotated = bool(rotation) or min(abs(float(d[0])), abs(float(d[1]))) > 0.02
+    if uncertain:
+        tube.review_flag = True
+    return tube
+
+
 def _ridge_adjust(frame: np.ndarray, tubes: List[TubeResult], *, prep: FramePrep, pipe: InspectionPipeline,
                   item, stage: Optional[str], rotation: float, uncertain: bool, ref_side: Optional[int],
-                  notes: List[str]) -> Tuple[List[TubeResult], Optional[Dict[str, Any]]]:
+                  notes: List[str], expected_count: Optional[int] = None
+                  ) -> Tuple[List[TubeResult], Optional[Dict[str, Any]], bool]:
     """튜브 중심선 확인(ridge_check.py) — 뺄 칸은 빼고 더할 튜브는 같은 방식(띠 + 단일 파이프라인)으로 잰다.
+    셈 칸 대부분에 중심선이 없으면(배경 무늬를 센 것) 줄무늬 셈을 버리고 중심선으로 센 튜브로 바꾼다.
 
     frame 은 칸(tube.quad)과 같은 좌표의 영상(돌렸으면 돌린 영상). 모델이 없거나 어두운 배경이면 그대로 둔다.
+    반환: (튜브들, 결과 요약, 개수 불확실 여부) — 바꿔 셌으면 버린 줄무늬 셈의 불확실 표시는 함께 버린다.
     """
-    if not prep.light_bg or len(tubes) < RIDGE_MIN_TUBES or any(t.quad is None for t in tubes):
-        return tubes, None
+    if len(tubes) < RIDGE_MIN_TUBES or any(t.quad is None for t in tubes):
+        return tubes, None, uncertain
+    # 어두운 배경(현장 권장)은 셈이 이미 의심스러울 때만 본다 — 불확실 표시이거나 오더 개수와 다를 때.
+    # 정상 프레임마다 모델을 돌리면 파이에서 처리시간(300ms/ea)을 잡아먹는다(직접 만든 현장 장면 0.6 → 4.1s).
+    if not prep.light_bg and not (uncertain or (expected_count is not None and len(tubes) != expected_count)):
+        return tubes, None, uncertain
     rc = ridge_checker()
     if rc is None:
-        return tubes, None
-    res = rc.check(frame, [np.asarray(t.quad, np.float64) for t in tubes], ref_side=ref_side)
+        return tubes, None, uncertain
+    # 빼기·더하기는 밝은 배경(학습·검증한 트레이)에서만. 어두운 배경은 '다시 세기'(배경 무늬를 센 경우)만 본다.
+    res = rc.check(frame, [np.asarray(t.quad, np.float64) for t in tubes], ref_side=ref_side,
+                   edits=bool(prep.light_bg))
     if res is None:
-        return tubes, None
+        return tubes, None, uncertain
     if res.changed:
-        drop = set(res.removed)
-        out = [t for i, t in enumerate(tubes) if i not in drop]
-        # 더한 튜브는 기준자 없이 저장된 배율로 잰다(칸 좌표가 기준자 축과 이어져 있지 않다).
+        # 더하거나 다시 센 튜브는 기준자 없이 저장된 배율로 잰다(칸 좌표가 기준자 축과 이어져 있지 않다).
         nprep = FramePrep(frame=prep.frame, lens_applied=prep.lens_applied, gauge=None,
                           gauge_read=prep.gauge_read, notes=prep.notes, light_bg=prep.light_bg, valid=prep.valid)
-        for a, b, wd in res.added:
-            length = float(np.linalg.norm(np.asarray(b) - np.asarray(a)))
-            margin = max(4 * END_MARGIN_PX, int(0.08 * length))
-            crop, mask, _length, cen, d = ribbon_crop(frame, a, b, 0.6 * wd, margin=margin)
-            ctx = CropContext(prep=nprep, origin=0.0, direction=1, mask=mask)
-            vr, crop_span = pipe.run_with_geometry(crop, item, stage=stage, crop=ctx)
-            nv = np.array([-d[1], d[0]]) * 0.5 * wd
-            a_, b_ = np.asarray(a, np.float64), np.asarray(b, np.float64)
-            quad = [tuple(map(float, p)) for p in (a_ + nv, b_ + nv, b_ - nv, a_ - nv)]
-            xs, ys = [q[0] for q in quad], [q[1] for q in quad]
-            idx = len(out) + 1
-            roi = TubeROI(index=idx, x0=int(np.floor(min(xs))), y0=int(np.floor(min(ys))),
-                          x1=int(np.ceil(max(xs))), y1=int(np.ceil(max(ys))),
-                          confidence=0.5 if uncertain else 1.0)
-            tube = _tube_from_verdict(idx, roi, vr, None)
-            tube.quad = quad
-            if crop_span is not None and crop_span.valid:
-                half = 0.5 * crop.shape[1]
-                pa = cen + (crop_span.left_x - half) * d
-                pb = cen + (crop_span.right_x - half) * d
-                tube.axis_line = ((float(pa[0]), float(pa[1])), (float(pb[0]), float(pb[1])))
-            tube.rotated = bool(rotation) or min(abs(float(d[0])), abs(float(d[1]))) > 0.02
-            if uncertain:
-                tube.review_flag = True
-            out.append(tube)
+        kw = dict(nprep=nprep, pipe=pipe, item=item, stage=stage, rotation=rotation)
+        if res.replaced is not None:
+            segs = list(res.replaced)
+            if segs:                                     # 다발 가로 방향 순서로 번호
+                u = np.asarray(segs[0][1], float) - np.asarray(segs[0][0], float)
+                u /= max(float(np.linalg.norm(u)), 1e-9)
+                nv = np.array([-u[1], u[0]])
+                segs.sort(key=lambda sg: float((0.5 * (np.asarray(sg[0]) + np.asarray(sg[1]))) @ nv))
+            uncertain = False
+            out = [_measure_segment(frame, a, b, wd, i, uncertain=False, **kw) for i, (a, b, wd) in enumerate(segs, 1)]
+        else:
+            drop = set(res.removed)
+            out = [t for i, t in enumerate(tubes) if i not in drop]
+            for a, b, wd in res.added:
+                out.append(_measure_segment(frame, a, b, wd, len(out) + 1, uncertain=uncertain, **kw))
         for i, t in enumerate(out, 1):
             t.index = i
         notes.append(res.note())
         tubes = out
-    return tubes, res.info()
+    return tubes, res.info(), uncertain
 
 
 def _inspect_dense(found, *, frame: np.ndarray, axis: str, rotation: float, view: Optional[np.ndarray],
@@ -484,8 +508,9 @@ def _inspect_dense(found, *, frame: np.ndarray, axis: str, rotation: float, view
 
     # 튜브 중심선 확인(모델이 있고 밝은 배경일 때만 — 학습한 영역): 중심선 없는 맨 바깥 칸은 빼고, 다발 밖
     # 튜브는 더한다. 맨 바깥 칸 확인은 고친 결과를 다시 본다.
-    tubes, ridge_info = _ridge_adjust(frame, tubes, prep=prep, pipe=pipe, item=item, stage=stage,
-                                      rotation=rotation, uncertain=uncertain, ref_side=ref_side, notes=notes)
+    tubes, ridge_info, uncertain = _ridge_adjust(frame, tubes, prep=prep, pipe=pipe, item=item, stage=stage,
+                                                 rotation=rotation, uncertain=uncertain, ref_side=ref_side,
+                                                 notes=notes, expected_count=expected_count)
 
     # 맨 바깥 칸 확인(모델이 있고 밝은 배경일 때만 — 학습한 영역). 셈과 다르면 개수를 고치지 않고 재확인.
     edge_info = None
@@ -688,8 +713,9 @@ def _inspect_layout(frame: np.ndarray, *, prep: FramePrep, pipe: InspectionPipel
 
     # 튜브 중심선 확인(모델이 있고 밝은 배경일 때만 — 학습한 영역): 중심선 없는 맨 바깥 칸은 빼고, 다발 밖
     # 튜브는 더한다. 맨 바깥 칸 확인은 고친 결과를 다시 본다.
-    tubes, ridge_info = _ridge_adjust(frame, tubes, prep=prep, pipe=pipe, item=item, stage=stage,
-                                      rotation=rotation, uncertain=uncertain, ref_side=ref_side, notes=notes)
+    tubes, ridge_info, uncertain = _ridge_adjust(frame, tubes, prep=prep, pipe=pipe, item=item, stage=stage,
+                                                 rotation=rotation, uncertain=uncertain, ref_side=ref_side,
+                                                 notes=notes, expected_count=expected_count)
 
     # 맨 바깥 칸 확인(모델이 있고 밝은 배경일 때만 — 학습한 영역). 셈과 다르면 개수를 고치지 않고 재확인.
     edge_info = None
