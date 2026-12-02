@@ -14,7 +14,7 @@ import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ItemMaster } from "@aivis/shared-types";
 import { ApiError } from "@/api/client";
-import { fetchActiveOrder, putActiveOrder } from "@/api/endpoints";
+import { fetchActiveOrder, putActiveOrder, releaseWorkOrder } from "@/api/endpoints";
 import {
   createSalesOrder,
   createWorkOrder,
@@ -88,10 +88,32 @@ export function MesOrdersPage(): JSX.Element {
   const invalidateMes = () => qc.invalidateQueries({ queryKey: ["mes"] });
 
   const statusMut = useMutation({
-    mutationFn: (p: { wo: WorkOrderOut; status: WoStatus }) =>
-      patchWorkOrder(p.wo.id, { status: p.status }),
-    onSuccess: (wo, p) => {
-      setMsg({ ok: true, text: `${wo.wo_no} — ${woStatusView(p.status).text}(으)로 바꿨습니다.` });
+    mutationFn: async (p: { wo: WorkOrderOut; status: WoStatus }) => {
+      const wo = await patchWorkOrder(p.wo.id, { status: p.status });
+      // 끝낸 작업지시가 지금 검사기에 걸려 있으면 뗀다 — 안 떼면 끝난 LOT 으로 검사 결과가
+      // 계속 쌓인다. 상태는 이미 바뀌었으므로, 떼기만 실패하면 그 사실을 따로 알린다.
+      const applied = active.data?.work_order === p.wo.wo_no;
+      if (applied && (p.status === "DONE" || p.status === "CANCELLED")) {
+        try {
+          await releaseWorkOrder(p.wo.wo_no);
+        } catch (e) {
+          return { wo, released: false, releaseError: errText(e) };
+        }
+        return { wo, released: true, releaseError: null };
+      }
+      return { wo, released: false, releaseError: null };
+    },
+    onSuccess: ({ wo, released, releaseError }, p) => {
+      const head = `${wo.wo_no} — ${woStatusView(p.status).text}(으)로 바꿨습니다.`;
+      if (releaseError) {
+        setMsg({
+          ok: false,
+          text: `${head} 다만 검사기에서 이 작업지시를 떼지 못했습니다: ${releaseError} — 다음 작업지시를 검사기에 내리세요.`,
+        });
+      } else {
+        setMsg({ ok: true, text: released ? `${head} 검사기에서 이 작업지시를 뗐습니다.` : head });
+      }
+      if (released) qc.invalidateQueries({ queryKey: ["active-order"] });
       invalidateMes();
     },
     onError: (e) => setMsg({ ok: false, text: `상태 변경 실패: ${errText(e)}` }),

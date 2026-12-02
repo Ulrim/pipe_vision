@@ -29,10 +29,12 @@ vi.mock("@/api/mes", () => ({
 const fetchItems = vi.fn();
 const fetchActiveOrder = vi.fn();
 const putActiveOrder = vi.fn();
+const releaseWorkOrder = vi.fn();
 vi.mock("@/api/endpoints", () => ({
   fetchItems: (...a: unknown[]) => fetchItems(...a),
   fetchActiveOrder: (...a: unknown[]) => fetchActiveOrder(...a),
   putActiveOrder: (...a: unknown[]) => putActiveOrder(...a),
+  releaseWorkOrder: (...a: unknown[]) => releaseWorkOrder(...a),
 }));
 
 import { MesOrdersPage } from "./MesOrdersPage";
@@ -66,6 +68,7 @@ beforeEach(() => {
   patchSalesOrder.mockReset().mockResolvedValue(salesOrder({ status: "CLOSED" }));
   fetchItems.mockReset().mockResolvedValue(ITEMS);
   fetchActiveOrder.mockReset().mockResolvedValue(null);
+  releaseWorkOrder.mockReset().mockResolvedValue(null);
   putActiveOrder.mockReset().mockResolvedValue({
     item_code: "HP12", lot: "L-20261014-01", work_order: "WO-20261014-001",
     updated_by: "kim", updated_at: "2026-10-14T03:00:00Z",
@@ -263,6 +266,40 @@ describe("MesOrdersPage — 작업자(operator)", () => {
 
     await user.click(screen.getByTestId("wo-start-1"));
     await waitFor(() => expect(patchWorkOrder).toHaveBeenCalledWith(1, { status: "RUNNING" }));
+  });
+
+  it("검사기에 걸린 작업지시를 완료하면 검사기에서도 뗀다", async () => {
+    fetchActiveOrder.mockResolvedValue({ item_code: "HP12", lot: "L-20261014-02", work_order: "WO-20261014-002" });
+    const user = userEvent.setup();
+    renderApp(<MesOrdersPage />);
+    await screen.findByTestId("wo-row-2");
+    await waitFor(() => expect(fetchActiveOrder).toHaveBeenCalled());
+    await screen.findByText(/검사기 적용 중/);
+    await user.click(await screen.findByTestId("wo-done-2"));
+    await waitFor(() => expect(patchWorkOrder).toHaveBeenCalledWith(2, { status: "DONE" }));
+    await waitFor(() => expect(releaseWorkOrder).toHaveBeenCalledWith("WO-20261014-002"));
+    expect(await screen.findByText(/검사기에서 이 작업지시를 뗐습니다/)).toBeInTheDocument();
+  });
+
+  it("검사기에 걸리지 않은 작업지시를 완료할 때는 검사기를 건드리지 않는다", async () => {
+    fetchActiveOrder.mockResolvedValue({ item_code: "HP12", lot: "L-X", work_order: "WO-OTHER" });
+    const user = userEvent.setup();
+    renderApp(<MesOrdersPage />);
+    await screen.findByTestId("wo-row-2");
+    await user.click(await screen.findByTestId("wo-done-2"));
+    await waitFor(() => expect(patchWorkOrder).toHaveBeenCalledWith(2, { status: "DONE" }));
+    expect(releaseWorkOrder).not.toHaveBeenCalled();
+  });
+
+  it("상태는 바뀌었는데 떼기만 실패하면 그 사실을 따로 알린다", async () => {
+    fetchActiveOrder.mockResolvedValue({ item_code: "HP12", lot: "L-20261014-02", work_order: "WO-20261014-002" });
+    releaseWorkOrder.mockRejectedValue(new Error("network"));
+    const user = userEvent.setup();
+    renderApp(<MesOrdersPage />);
+    await screen.findByTestId("wo-row-2");
+    await screen.findByText(/검사기 적용 중/);
+    await user.click(await screen.findByTestId("wo-done-2"));
+    expect(await screen.findByText(/검사기에서 이 작업지시를 떼지 못했습니다/)).toBeInTheDocument();
   });
 
   it("취소는 한 번 더 확인해야 실행된다", async () => {

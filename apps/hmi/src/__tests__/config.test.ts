@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { defaultApiBase, resolveCamId, resolveWsUrl, withWsToken } from "@/lib/config";
+import {
+  defaultApiBase,
+  resolveCamId,
+  resolveMesBase,
+  resolveWsUrl,
+  withWsToken,
+} from "@/lib/config";
 
 describe("defaultApiBase (실사용: 접속 호스트 기준 API 결정)", () => {
   it("파이 LCD(localhost) → localhost:8000", () => {
@@ -59,5 +65,28 @@ describe("resolveWsUrl — 한 도메인 배포(/api)·역프록시(\"\")도 절
   });
   it("VITE_WS_URL 이 있으면 그대로", () => {
     expect(resolveWsUrl("/api", "wss://ws.x.com/live", https)).toBe("wss://ws.x.com/live");
+  });
+});
+
+describe("resolveMesBase — 대시보드와 같은 규칙(MES 는 다른 서버)", () => {
+  const pi = { protocol: "http:", hostname: "192.168.0.42", port: "5173" };
+  it("VITE_MES_API_BASE 가 있으면 그대로(끝의 / 제거)", () => {
+    expect(resolveMesBase("https://mes.example.com/", pi)).toBe("https://mes.example.com");
+  });
+  it("빈 문자열도 명시로 본다(같은 출처 루트)", () => {
+    expect(resolveMesBase("", pi)).toBe("");
+  });
+  it("독립형(파이 :5173) → 같은 호스트의 :8100", () => {
+    expect(resolveMesBase(undefined, pi)).toBe("http://192.168.0.42:8100");
+    expect(
+      resolveMesBase(undefined, { protocol: "http:", hostname: "localhost", port: "5173" }),
+    ).toBe("http://localhost:8100");
+  });
+  it("80/443/포트 없음(역프록시 배포) → /mes-api", () => {
+    for (const port of ["", "80", "443"]) {
+      expect(
+        resolveMesBase(undefined, { protocol: "https:", hostname: "aivis.example.com", port }),
+      ).toBe("/mes-api");
+    }
   });
 });

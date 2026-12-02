@@ -28,7 +28,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from mes_app.models import IntakeRun, QualityRecord, WorkOrder
+from mes_app.models import IntakeRun, Process, QualityRecord, WoOperation, WorkOrder
 
 log = logging.getLogger("mes.intake")
 
@@ -127,24 +127,45 @@ def upsert_record(db: Session, data: dict[str, Any], *, source: str) -> str:
 
 
 def autostart_work_orders(db: Session, records: Iterable[dict[str, Any]]) -> int:
-    """검사결과가 처음 들어온 작업지시를 PLANNED → RUNNING 으로(시작 시각 = 첫 검사)."""
+    """검사결과가 처음 들어온 작업지시를 PLANNED → RUNNING 으로(시작 시각 = 첫 검사).
+
+    그 작업지시의 **검사 공정**(auto_from_inspection)이 대기 중이면 함께 진행 중으로 바꾼다
+    (2026-12-02) — 검사기가 찍기 시작했으면 검사 공정은 이미 돌고 있는 것이다. 작업자가 화면에서
+    [시작] 을 따로 누르지 않아도 된다. 완료는 사람이 한다(수량이 다 찼는지는 사람이 본다).
+    """
     first: dict[tuple[str, Optional[str]], datetime] = {}
     for r in records:
         key = (r["lot"], r.get("work_order"))
         ts = _aware(r["inspected_at"])
         if key not in first or ts < first[key]:
             first[key] = ts
+    if not first:
+        return 0
+    auto_codes = {p.code for p in db.execute(
+        select(Process).where(Process.auto_from_inspection.is_(True))
+    ).scalars()}
     started = 0
     for (lot, wo_no), ts in first.items():
         conds = [WorkOrder.lot == lot]
         if wo_no:
             conds.append(WorkOrder.wo_no == wo_no)
         for wo in db.execute(
-            select(WorkOrder).where(or_(*conds), WorkOrder.status == "PLANNED")
+            select(WorkOrder).where(or_(*conds), WorkOrder.status.in_(("PLANNED", "RUNNING")))
         ).scalars():
-            wo.status = "RUNNING"
-            wo.started_at = ts
-            started += 1
+            if wo.status == "PLANNED":
+                wo.status = "RUNNING"
+                wo.started_at = ts
+                started += 1
+            if not auto_codes:
+                continue
+            for op in db.execute(
+                select(WoOperation).where(
+                    WoOperation.wo_id == wo.id, WoOperation.status == "PENDING",
+                    WoOperation.process_code.in_(auto_codes),
+                )
+            ).scalars():
+                op.status, op.started_at = "RUNNING", ts
+                op.worker = op.worker or "검사기"
     return started
 
 
