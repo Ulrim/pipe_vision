@@ -106,7 +106,7 @@ def test_response_schema_contract(client, auth):
     insp = body["inspection"]
     assert set(insp) == {
         "last_hour", "today", "avg_proc_time_ms", "p95_proc_time_ms",
-        "last_inspected_at", "mes_pending",
+        "last_inspected_at", "mes_pending", "mes_held",
     }
     for window in ("last_hour", "today"):
         w = insp[window]

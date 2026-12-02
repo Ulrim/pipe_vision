@@ -50,7 +50,7 @@ class MesConfig:
     idem_header: str              # 멱등키 전달 헤더명
     watchdog_interval_s: float    # 워치독 주기(초)
     watchdog_batch_size: int      # 1회 재시도 배치 크기
-    max_retry: int                # 행별 최대 재시도 횟수(초과 시 실패로 표시)
+    max_retry: int                # 행 거부 재시도 상한(초과 시 보류 — 삭제하지 않는다)
     backoff_base_s: float         # 지수 백오프 기준(초)
     backoff_max_s: float          # 지수 백오프 상한(초)
     #: rest 모드인데 MES_REST_URL 이 없을 때 가짜 전송을 쓸지(시험·시연 전용).
@@ -61,6 +61,15 @@ class MesConfig:
     #: MES 수신 토큰(MES_REST_TOKEN). 있으면 `Authorization: Bearer <토큰>` 을 싣는다
     #: (자체 MES 의 MES_INTAKE_TOKEN 과 같은 값, 2026-10-14).
     rest_token: str | None = None
+    #: 보류(held) 행을 다시 시도하는 긴 주기(초, MES_HELD_RETRY_INTERVAL_S). 0 이하면 자동 재시도 없이
+    #: 수동 재전송(`python -m mes.cli retry-held`, `POST /mes/retry-held`)만 (2026-12-01).
+    held_retry_interval_s: float = 600.0
+    #: table 모드: 스테이징 후 이 시간(초, MES_CONSUME_WARN_S)이 지나도 MES 가 안 가져간 행이 있으면
+    #: 경고한다 — MES 폴러 정지 감지(2026-12-01).
+    consume_warn_s: float = 300.0
+    #: 연계율 판정 기준(MES_RATE_BASIS, 2026-12-01). consumed = MES 수신 확인(기본),
+    #: synced = 종전(table 은 스테이징 적재). rest 모드는 어느 쪽이든 실제 응답(mes_synced)으로 판정한다.
+    rate_basis: str = "consumed"
 
     @property
     def is_rest(self) -> bool:
@@ -97,6 +106,12 @@ def resolve_rest_url(env=None) -> Optional[str]:
     return f"{base}/intake/quality" if base else None
 
 
+def _rate_basis(raw: str | None) -> str:
+    """MES_RATE_BASIS: consumed | synced. 잘못된 값은 더 엄격한 consumed 로."""
+    v = (raw or "").strip().lower()
+    return v if v in ("consumed", "synced") else "consumed"
+
+
 def get_mes_config() -> MesConfig:
     """환경변수에서 MES 설정을 읽어 스냅샷 생성.
 
@@ -119,6 +134,9 @@ def get_mes_config() -> MesConfig:
         max_retry=_int("MES_MAX_RETRY", 8),
         backoff_base_s=_float("MES_BACKOFF_BASE_S", 0.5),
         backoff_max_s=_float("MES_BACKOFF_MAX_S", 30.0),
+        held_retry_interval_s=_float("MES_HELD_RETRY_INTERVAL_S", 600.0),
+        consume_warn_s=_float("MES_CONSUME_WARN_S", 300.0),
+        rate_basis=_rate_basis(os.getenv("MES_RATE_BASIS")),
     )
 
 
