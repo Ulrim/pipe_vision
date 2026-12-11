@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from worker.errors import DETAIL_MAX, error_fields, summarize_error
+from vision.worker.errors import DETAIL_MAX, error_fields, summarize_error
 
 _HANGUL = re.compile("[가-힣]")
 
