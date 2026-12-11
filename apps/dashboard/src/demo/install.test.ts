@@ -177,6 +177,17 @@ describe("demoReply — 라벨링·MES·저장", () => {
     expect(demoReply("mes", "GET", "/work-orders/99", R).status).toBe(404);
     expect(demoReply("mes", "GET", "/work-orders/2/operations", R).body).toEqual([{ id: 10, wo_id: 2, seq: 10 }]);
   });
+  it("전용 라우팅이 없는 품목은 공통 공정 순서로 답한다(품목 코드는 물은 것)", () => {
+    const P = { "mes /routings/HP12": { item_code: "HP12", source: "processes", steps: [{ seq: 10 }] } };
+    expect(demoReply("mes", "GET", "/routings/%2A", P).body).toEqual({ item_code: "*", source: "processes", steps: [{ seq: 10 }] });
+    expect(demoReply("mes", "GET", "/routings/HP12", P).body).toEqual(P["mes /routings/HP12"]);
+  });
+  it("상태를 기록한 적 없는 설비의 이력은 빈 목록, 모르는 설비는 404", () => {
+    const P = { "mes /equipment": [{ code: "SAW-01", state: null }, { code: "X-1", state: "RUN" }] };
+    expect(demoReply("mes", "GET", "/equipment/SAW-01/events?limit=50", P).body).toEqual([]);
+    expect(demoReply("mes", "GET", "/equipment/X-1/events", P).status).toBe(404);
+    expect(demoReply("mes", "GET", "/equipment/NOPE/events", P).status).toBe(404);
+  });
   it("목록 조건(status·item_type)을 기록에서 거른다", () => {
     const wo = demoReply("mes", "GET", "/work-orders?status=PLANNED%2CRUNNING", R).body as Array<{ id: number }>;
     expect(wo.map((w) => w.id)).toEqual([1, 3]);

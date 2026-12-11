@@ -376,6 +376,22 @@ export function demoReply(
       const body = workOrderDetail(Number(wo[1]), responses);
       return body ? { status: 200, body } : { status: 404, body: { detail: "작업지시가 없습니다." } };
     }
+    // 전용 라우팅이 없는 품목(공통 '*' 포함)은 서버가 공정 목록 순서를 그대로 준다(source=processes).
+    const routing = /^\/routings\/([^/]+)$/.exec(path);
+    if (routing && !(`mes ${path}` in responses)) {
+      const common = Object.entries(responses).find(
+        ([k, v]) => k.startsWith("mes /routings/") && (v as Row | null)?.source === "processes",
+      )?.[1] as Row | undefined;
+      if (common) return { status: 200, body: { ...common, item_code: decodeURIComponent(routing[1]) } };
+    }
+    // 설비 상태 이력: 예시 설비는 상태를 기록한 적이 없다(state=null) — 빈 이력이 맞는 답이다.
+    const ev = /^\/equipment\/([^/]+)\/events$/.exec(path);
+    if (ev && !(`mes ${path}` in responses)) {
+      const eq = ((responses["mes /equipment"] as Row[] | undefined) ?? []).find(
+        (e) => e.code === decodeURIComponent(ev[1]),
+      );
+      if (eq && eq.state == null) return { status: 200, body: [] };
+    }
     const sub = /^\/work-orders\/(\d+)\/(operations|materials)$/.exec(path);
     if (sub && !(`mes ${path}` in responses)) {
       // 공정·자재는 품목 라우팅에서 나와 지시마다 모양이 같다 — 번호만 그 지시로 바꾼다.

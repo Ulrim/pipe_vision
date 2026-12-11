@@ -18,9 +18,9 @@ const STATUS_GOOD = "#15803d";
 const STATUS_CRITICAL = "#b91c1c";
 
 const PCT_LABEL: Record<"p50" | "p95" | "p99", string> = {
-  p50: "절반이 이 시간 안에 (중앙값)",
-  p95: "100개 중 95개가 이 시간 안에 (p95)",
-  p99: "100개 중 99개가 이 시간 안에 (p99)",
+  p50: "절반 (중앙값)",
+  p95: "95% (p95)",
+  p99: "99% (p99)",
 };
 const INK = "#52514e";
 
@@ -160,11 +160,13 @@ export function ReportPage(): JSX.Element {
             </p>
 
             {/* 처리속도 분포 — FAT 기준 300ms/ea 는 평균이 아니라 꼬리를 봐야 한다. */}
-            <h2 className="mt-6 mb-2 text-base font-bold">처리속도 분포 (ms)</h2>
+            <h2 className="mt-6 mb-1 text-base font-bold">처리속도 분포</h2>
+            <p className="mb-2 text-xs text-slate-500">
+              검사한 제품 가운데 이 비율이 이 시간 안에 끝났습니다(예: 95% 칸 = 100개 중 95개).
+            </p>
             <div className="grid grid-cols-3 gap-3" data-testid="proc-percentiles">
               {(["p50", "p95", "p99"] as const).map((k) => (
                 <div key={k} className="rounded border border-slate-100 p-3 text-center">
-                  {/* p95 = 100개 중 95개가 이 시간 안에 끝났다. 약어만 두면 사무실에서 못 읽는다. */}
                   <div className="text-xs text-slate-500">{PCT_LABEL[k]}</div>
                   <div className="text-lg font-bold tabular-nums">
                     {preview.proc_time[k] === null ? "-" : fmtNum(preview.proc_time[k], 0)}
@@ -180,25 +182,27 @@ export function ReportPage(): JSX.Element {
             <h2 className="mt-6 mb-2 text-base font-bold">KPI 목표 대비 달성 (인수 기준)</h2>
             {/* 좁은 화면에서는 표를 상자 안에서 가로로 민다(칸이 한 글자씩 꺾이지 않게). */}
             <div className="overflow-x-auto">
-              <table className="w-full text-sm" data-testid="target-table">
+              <table className="w-full text-xs sm:text-sm" data-testid="target-table">
                 <thead>
                   <tr className="bg-slate-50 text-left text-slate-500">
-                    <th className="p-2 font-medium">항목</th>
-                    <th className="p-2 text-right font-medium">구축 전</th>
-                    <th className="p-2 text-right font-medium">목표</th>
-                    <th className="p-2 text-right font-medium">실적</th>
-                    <th className="p-2 font-medium">달성 여부</th>
+                    <th className="p-1.5 sm:p-2 font-medium">항목</th>
+                    <th className="hidden p-1.5 sm:p-2 text-right font-medium sm:table-cell">구축 전</th>
+                    <th className="p-1.5 sm:p-2 text-right font-medium">목표</th>
+                    <th className="p-1.5 sm:p-2 text-right font-medium">실적</th>
+                    <th className="p-1.5 sm:p-2 font-medium">달성 여부</th>
                   </tr>
                 </thead>
                 <tbody>
                   {preview.targets.map((t: ReportTarget) => (
                     <tr key={t.key} className="border-t border-slate-100">
-                      <td className="p-2">{t.label}</td>
+                      {/* 휴대폰: 항목 이름은 줄바꿈을 허용하고 '구축 전' 은 접는다 — 실적·달성이
+                          한 화면에 들어와야 표를 밀지 않고 읽는다. */}
+                      <td className="min-w-[6rem] whitespace-normal p-1.5 sm:p-2">{t.label}</td>
                       {/* 값은 서버가 글로 준 그대로 — 천 단위 구분과 뜻 없는 소수 0 만 다듬는다. */}
-                      <td className="p-2 text-right tabular-nums text-slate-500">{prettyNumberText(t.baseline)}</td>
-                      <td className="p-2 text-right tabular-nums">{prettyNumberText(t.target)}</td>
-                      <td className="p-2 text-right tabular-nums" title={t.actual}>{prettyNumberText(t.actual)}</td>
-                      <td className="p-2">
+                      <td className="hidden p-1.5 sm:p-2 text-right tabular-nums text-slate-500 sm:table-cell">{prettyNumberText(t.baseline)}</td>
+                      <td className="p-1.5 sm:p-2 text-right tabular-nums">{prettyNumberText(t.target)}</td>
+                      <td className="min-w-[4rem] whitespace-normal p-1.5 text-right tabular-nums sm:p-2" title={t.actual}>{prettyNumberText(t.actual)}</td>
+                      <td className="p-1.5 sm:p-2">
                         <AchievedCell achieved={t.achieved} />
                       </td>
                     </tr>
