@@ -138,7 +138,7 @@ LOT 이 `AIVIS_TRAINING_LOT_PREFIXES`(API 서버 env, 콤마, 기본 `TRAIN-`, �
 |---|---|---|---|
 | GET | `/logs?category=&limit=&offset=` | quality+ | 로그 조회(inspect/db/mes/error/user) |
 | POST | `/mes/quality` | 내부(서비스 토큰) | REST 모드 MES 연계 수신(멱등키 중복 방지). 2026-10-15 내부 가드 추가 — 종전엔 인증이 없어 공개 서버에서 누구나 연계 표에 행을 넣을 수 있었다 |
-| GET | `/mes/status` | 로그인 사용자 | 연계 상태(2026-12-01): `total`·`synced`·`pending`·`rate`·`mode`·`consumed`·`consumed_rate`·`held`·`oldest_pending_age_s`·`oldest_unconsumed_age_s`(table)·`last_error`·`consecutive_failures`·`effective_mode`·`rate_basis`. 읽는 법 `docs/MES_INTERFACE.md` §6 |
+| GET | `/mes/status` | 로그인 사용자 | 연계 상태(2026-12-01): `total`·`synced`·`pending`·`rate`·`mode`·`consumed`·`consumed_rate`·`held`·`oldest_pending_age_s`·`oldest_unconsumed_age_s`(table)·`last_error`·`consecutive_failures`·`effective_mode`·`rate_basis`, 2026-12-11 `state`·`message`·`unconsumed`·`watchdog_running`·`watchdog_last_cycle_age_s`(아래 '2026-12-11' 절). 읽는 법 `docs/MES_INTERFACE.md` §6 |
 | POST | `/mes/retry-held` | admin | 보류 행 수동 재전송(2026-12-01) → `{held, attempted, synced, still_held, outage}`. 원인을 고친 뒤에 쓴다 |
 | POST | `/inspection/status` | 내부 | 워커 하트비트. `stage`(현재 검사 모드), 선택 `timings{grab_ms, infer_ms, save_ms, total_ms, per_ea_ms, n, post_ms}`(단계별 처리시간), `waiting`(센서 트리거 대기 — 제품 없음, 촬영 안 함), `lot`(지금 찍는 LOT — 수집용 판단), 선택 `host{…}`(그 파이의 온도·CPU·메모리·디스크·전원 — `/system/stations` 로 나간다) 포함 — HMI 헤더가 첫 결과 전에도 모드를 표시. **카메라별로** 기록되어 `/system/status` 의 `services.workers[]`(`{cam_id, state, last_seen_s, stage}`)에 스테이션마다 한 줄씩 나온다(단일 `services.worker` 는 가장 최근 1대 기준 — 2대 이상이면 `workers` 를 볼 것). 응답 202 `{status, live, capture}` — 라이브 뷰를 보낼지·지금 1장 찍을지(2026-10-20) |
 | GET | `/inspection/stats?item=&from=&to=&cam_id=&stage=&include_training=` | operator+ | 통계 **서버 집계**(2026-10-10, 수집용 LOT 기본 제외): `{total, ng, by_code[{code,count}], monthly[{month(KST), total, ng, defect_rate_pct}]}`. 대시보드 통계 화면용 — 종전 행 5,000건 요청이 목록 상한 2,000건을 넘어 실패하던 버그 수정 |
@@ -181,6 +181,47 @@ MES API 는 `docs/MES.md` §6(:8100, 같은 로그인 토큰). AIVIS 쪽 변경:
 `KpiSummary`, `KpiManual`, `UserCreate/Public`, `LoginRequest`, `TokenResponse`, `SysLog`,
 Enum: `DefectCode`, `Verdict`, `Role`, `LogCategory`, `CameraView`.
 Python(`aivis_types`)과 TS(`ts/src/index.ts`)의 필드명/타입은 1:1 일치(자동 검증).
+
+### 2026-12-11 검사기↔MES 연동 보완 (응답 필드는 추가만 — 기존 필드의 뜻은 그대로)
+
+**스테이션별 오더** — 2대 이상에서 라인마다 다른 작업지시(LOT)를 볼 수 있게. 오더 우선순위는 모드와 같다:
+스테이션(`station_config`) > 전역(`active_order`). 스테이션 오더가 없으면 종전과 똑같이 전역을 따른다.
+
+| 메서드 | 경로 | 권한 | 설명 |
+|---|---|---|---|
+| PUT | `/master/active/work-order` | operator+ | 본문에 `cam_id`(선택)를 주면 **그 스테이션만** 바꾼다. 비우면 전역(종전) |
+| GET | `/master/active?cam_id=` | operator+ 또는 서비스 토큰 | 그 스테이션에 적용되는 오더. 응답에 `order_source`(`station`\|`global`) 추가. 스테이션 오더도 전역 오더도 없으면 200 + null |
+| DELETE | `/master/active/work-order?work_order=&cam_id=` | operator+ | `work_order` 를 주면 그 번호가 걸린 **전역 + 모든 스테이션**에서 뗀다(끝난 작업지시가 어디에도 남지 않게). `work_order` 없이 `cam_id` 만 주면 그 스테이션에 지금 적용 중인 것. 둘 다 없으면 전역(종전). 스테이션 오더는 LOT·작업지시만 비우고 남긴다 |
+| DELETE | `/master/stations/{cam_id}/order` | operator+ | 그 스테이션만의 오더를 없앤다 → 다시 전역 오더를 따른다(멱등 200, 응답 = 이제 적용되는 오더 또는 null) |
+| GET | `/master/stations`, `/master/stations/{cam_id}` | operator+ | 응답에 `item_code`·`lot`·`work_order`·`order_updated_by`·`order_updated_at` 추가(스테이션 오더 없으면 null) |
+
+모드 해제(`DELETE /master/stations/{cam_id}`)는 스테이션 오더가 있으면 행을 남기고 모드만 지운다.
+`PUT /master/active/stage` 에 `cam_id` 를 줘서 모드를 바꿀 때 그 스테이션에 자기 오더가 있으면 **전역 오더의 품목은
+건드리지 않는다**(종전엔 화면이 보낸 품목으로 전역 품목을 덮어썼다 — 다른 스테이션이 엉뚱한 기준으로 검사한다).
+
+**워커가 오더를 따라가는 방식**
+
+- `POST /inspection/status`(하트비트) 응답에 `order_rev`(문자열) 추가. 오더·모드가 바뀔 때마다 값이 바뀐다
+  (API 재시작 때도). 워커는 값이 달라지면 15초 폴링을 기다리지 않고 **다음 사이클에** 오더를 다시 읽는다
+  (2초에 한 번까지). 구 워커는 이 필드를 무시하고 종전대로 15초 폴링한다.
+- 워커는 **기동할 때** 오더를 먼저 읽는다(종전엔 첫 15초 동안 env 의 품목·LOT 으로 찍었다).
+- 오더가 비워지면(200 + null, 또는 LOT·작업지시가 null) 워커도 LOT·작업지시를 놓는다 → 기본 LOT
+  (`LOT` + KST 날짜, env `AIVIS_LOT` 이 없을 때는 **날마다** 바뀐다). 품목·모드는 그대로 둔다.
+  API 에 닿지 못한 것(연결 실패·5xx)은 '비워짐'이 아니다 — 지금 오더를 유지한다.
+
+**연계 상태를 화면이 그대로 쓰게**
+
+- `GET /mes/status`: `state`(`ok`\|`pending`\|`held`\|`stalled`\|`outage`\|`watchdog_down`\|`unconfigured`\|`fake`),
+  `message`(현장 말 한 줄), `unconsumed`(적재됐는데 MES 가 아직 안 가져간 건수), `watchdog_running`
+  (`true`\|`false`\|`null` = 이 API 안에서 돌지 않음), `watchdog_last_cycle_age_s`. 뜻 `docs/MES_INTERFACE.md` §6.5.
+- `GET /system/status`: `mes{state, message, mode, pending, held, unconsumed, oldest_unconsumed_age_s,
+  consecutive_failures, last_error, watchdog_running}` 추가. 집계가 실패하면 `state="unknown"`(200 은 유지).
+  기존 `inspection.mes_pending`·`mes_held` 는 그대로.
+- `GET /system/stations` 의 각 스테이션: `work_order`·`order_lot`(지금 그 스테이션에 걸린 작업지시·LOT),
+  `order_source`(`station`\|`global`\|null).
+
+**연계 표 정리·색인** — `MES_IF_RETENTION_DAYS`(기본 0 = 지우지 않음), `python -m mes.cli prune|ensure-indexes`.
+`docs/MES_INTERFACE.md` §6.4.
 
 ### 2026-12-02 현장 작업지시 선택
 

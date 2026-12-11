@@ -100,7 +100,7 @@ AIVIS 가 검사결과를 저장하는 **같은 트랜잭션에서** 이 테이�
 | `item_code` | TEXT | Y | 품목코드 |
 | `inspected_at` | TIMESTAMPTZ | N | 검사시각(UTC) |
 | `cam_id` | TEXT | N | 카메라/스테이션 식별자 |
-| `idem_key` | TEXT **UNIQUE** | N | 멱등키(§3) |
+| `idem_key` | TEXT **UNIQUE** | N | 멱등키(§5) |
 | `work_order` | TEXT | Y | 작업지시 번호 |
 | `final_verdict` | TEXT | N | `OK` \| `NG` |
 | `defect_codes` | TEXT[] | Y | 불량유형 배열(§4) |
@@ -154,7 +154,18 @@ UPDATE mes_quality_if SET consumed = true, consumed_at = now()
    표시해 버리면 재확인 값이 MES 로 가지 않는다. 다음 폴링에 새 값으로 다시 읽힌다.
 4. 폴링 주기는 MES 가 정한다. 검사 템포가 1.5초 내외이므로 **10~60초** 권장(자체 MES 기본 10초).
 
-행 삭제는 MES 가 하지 않는다. 보관·정리는 AIVIS 측 정책이다.
+행 삭제는 MES 가 하지 않는다. 보관·정리는 AIVIS 측 정책이다(§6.4 — 기본은 지우지 않는다).
+
+**자체 MES 의 폴러가 추가로 하는 일(2026-12-11)**
+
+- **잘못된 행 하나가 전체를 막지 않는다.** 한 행의 내용이 받을 수 없는 것(LOT 빈 값 등)이면 종전엔 그 배치
+  500건을 통째로 되돌리고 같은 500건을 영원히 다시 읽었다. 이제 한 행씩 다시 넣어 **그 행만** 건너뛴다.
+  건너뛴 행은 `consumed=false` 로 남고(지우지 않는다) 10분 뒤, 또는 AIVIS 가 그 행을 고치면(`updated_at`
+  변경) 바로 다시 읽는다. MES `GET /intake/status` 의 `interface_rejected`·`interface_rejected_reason`.
+  AIVIS 쪽에서는 그 행이 '미수신'으로 남아 `GET /mes/status` 의 `state=stalled` 로 드러난다.
+- **밀린 것은 이어서 받는다.** 배치(500건)가 꽉 차서 왔으면 주기(10초)를 기다리지 않고 바로 다음 배치를
+  읽는다(순서는 `id` 오름차순 그대로, 한 주기에 최대 200배치). 종전엔 10초에 500건씩이라 2만 건이 밀리면
+  7분 가까이 걸렸다 — 개발 PC(sqlite) 실측으로 2만 건 36초. 파이에서는 재지 않았다.
 
 ---
 
@@ -209,6 +220,12 @@ X-Idempotency-Key: <멱등키>        ← 헤더명은 설정 가능(MES_IDEM_HE
 
 **MES 수신부가 지킬 것**: 받을 수 없는 **내용**이면 `400`·`422`, 자기 쪽 장애면 `5xx` 로 답한다.
 내용 문제를 `5xx` 로 답하면 AIVIS 는 상대가 죽은 줄 알고 그 행에서 계속 멈춘다.
+(자체 MES 의 `POST /intake/quality` 도 2026-12-11 까지는 이 규칙을 어겼다 — 본문 형식은 맞는데 값이
+받을 수 없는 것(LOT 빈 문자열 등)이면 `500` 이었다. 지금은 `422` 다.)
+
+**자체 MES 수신부가 읽는 것**: 본문은 위 16개 키(모르는 키는 무시), 필수는 `lot`·`inspected_at`·
+`final_verdict` 와 멱등키. 멱등키는 본문 `idem_key` 가 우선이고 없으면 `X-Idempotency-Key` 헤더다 —
+`MES_IDEM_HEADER` 로 헤더명을 바꿔도 본문에 키가 실리므로 자체 MES 는 그대로 받는다.
 
 **중복 요청은 정상 동작이다.** 네트워크가 끊겼다가 복구되면 같은 `idem_key` 가 다시 올 수 있고, 재확인으로 값이 바뀌어 다시 올 수도 있다. MES 는 이미 받은 키면 새 행을 만들지 말고 **값을 갱신한 뒤** `200` 을 돌려주면 된다(`409` 로 답해도 AIVIS 는 받은 것으로 마감하지만, 그러면 재확인으로 바뀐 값이 반영됐는지 AIVIS 는 알 수 없다 — 갱신 후 `200` 을 권한다).
 
@@ -255,7 +272,7 @@ AIVIS 에도 같은 규격의 수신부가 있다 — `POST /mes/quality`. 통�
 다발 사진 한 장은 튜브 N개가 같은 스테이션·같은 순간을 공유하므로 튜브 순번(`tube_index`, 단일 제품은 0)까지 넣어야 제품 1개를 유일하게 가리킨다. 검사 id 를 쓰지 않는 이유는, AIVIS 를 재설치하면 id 가 다시 1부터 시작해 과거 데이터와 충돌할 수 있기 때문이다.
 
 - ① 테이블 방식: `idem_key` 에 **UNIQUE 제약**이 걸려 있어 중복 INSERT 자체가 불가능하다.
-- ② REST 방식: MES 가 키를 기억해 중복을 무시한다(§3.2).
+- ② REST 방식: MES 가 키를 기억해 새 행을 만들지 않고 **값을 갱신**한다(§3.2).
 
 ---
 
@@ -275,9 +292,16 @@ AIVIS 에도 같은 규격의 수신부가 있다 — `POST /mes/quality`. 통�
 5. **상태 노출** — `GET /mes/status`(로그인 사용자)가 전체·연계·**MES 수신 확인**·미전송·**보류**
    건수, 가장 오래된 미전송 건의 나이, 마지막 오류, 상대 장애 연속 주기 수를 낸다.
    `GET /system/status` 의 `mes_pending`·`mes_held` 는 대시보드 모니터 화면용이다.
+   2026-12-11 부터 둘 다 **상태 한 단어 + 안내 한 줄**을 함께 낸다(§6.5) — 화면이 숫자를 해석하지 않아도 된다.
 6. **MES 폴러 정지 감지(table)** — 스테이징한 지 `MES_CONSUME_WARN_S`(기본 300초)가 지나도
-   `consumed=false` 인 행이 있으면 주기마다 WARN 1건(`MES 미수신 경고`)을 남기고,
-   `GET /mes/status` 의 `oldest_unconsumed_age_s` 로 드러낸다.
+   `consumed=false` 인 행이 있으면 WARN(`MES 미수신 경고`)을 남기고,
+   `GET /mes/status` 의 `oldest_unconsumed_age_s`·`state=stalled` 로 드러낸다.
+   경고는 **처음 한 번 + `MES_CONSUME_WARN_REPEAT_S`(기본 1시간)마다**, 풀리면 `MES 수신 재개` 1건이다
+   (2026-12-11 — 종전엔 주기마다 1건이라 MES 가 하루 꺼져 있으면 같은 줄이 8,640건 쌓였다).
+7. **색인(2026-12-11)** — 워치독의 미전송 조회(`ix_insp_mes_pending`)와 검사↔연계 행 대응
+   (`ix_mesif_inspection`)에 색인이 없어 행이 쌓일수록 매 주기·매 재확인이 표 전체를 읽었다.
+   Postgres 는 마이그레이션 0015, sqlite(파이)는 API 가 뜰 때 만든다 — 단 표가 20만 행을 넘으면
+   기동이 늦어지므로 건너뛰고 경고만 남긴다. 그때는 검사가 없는 시간에 `python -m mes.cli ensure-indexes`.
 
 **MES 를 계획 정지할 때**도 그대로 두면 된다. 정지 중 검사분은 `mes_synced=false` 로 쌓였다가 MES 가 돌아오면 자동으로 따라붙는다.
 
@@ -340,6 +364,42 @@ python -m mes.cli evidence --from 2026-11-01 --to 2026-11-30 --out out/mes_evide
 
 샘플 출력(개발 DB 기준)은 `docs/samples/mes_evidence_sample.md`.
 
+### 6.4 연계 표 보관·정리 (2026-12-11)
+
+`mes_quality_if` 는 검사 1건마다 1행이 늘고 **지우는 곳이 없었다** — 검사 표와 거의 같은 속도로 커진다.
+MES 가 가져간 지 오래된 행은 정리할 수 있게 했다. **기본은 끔**(`MES_IF_RETENTION_DAYS=0`)이다.
+
+- 지우는 것은 **`consumed=true` 이고, 보류가 아니고, 검사 행이 `mes_synced=true`** 이며 가져간 지
+  (`consumed_at`, 없으면 `created_at`) 보관기한이 지난 행뿐이다. 안 가져간 행·보류 행은 몇 년이 지나도 남는다.
+- 지우기 전에 **수신 사실을 검사 행에 옮겨 적는다**(`inspection.mes_consumed_at`). 그래서 정리 뒤에도
+  KPI 의 수신 건수·수신 기준 연계율, `GET /mes/status`, 증빙(`mes.cli evidence`)이 **정리 전과 같은 값**이다
+  (증빙에는 정리된 건수가 따로 적힌다). 옮겨 적기와 삭제는 한 트랜잭션이다.
+- 정리된 행을 **재확인**하면 같은 멱등키로 연계 행을 다시 만들어(`consumed=false`) MES 가 갱신해 간다.
+- 워치독이 `MES_IF_RETENTION_INTERVAL_S`(기본 1시간)마다 `MES_IF_RETENTION_BATCH`(기본 5,000)건씩 지운다.
+  배치가 꽉 찼으면 다음 주기에 이어서 한다. 수동: `python -m mes.cli prune [--days N]`.
+- 자체 MES 는 받은 값을 자기 DB(`mes_quality_record`)에 갖고 있으므로 연계 표의 행은 수신 뒤에는 사본이다.
+  **외부 MES 가 이 표를 이력 조회에도 쓴다면 켜지 않는다.**
+
+### 6.5 연계 상태 한 단어 `state` (2026-12-11)
+
+`GET /mes/status` 의 `state`·`message`, `GET /system/status` 의 `mes.state`·`mes.message`.
+여러 문제가 겹치면 **먼저 손봐야 할 것** 하나를 고른다(위에서 아래 순).
+
+| `state` | 뜻 | 조건 |
+|---|---|---|
+| `unconfigured` | MES 주소가 없어 연계 보류 | `MES_MODE=rest` 인데 `MES_REST_URL` 없음 |
+| `watchdog_down` | 재전송 워치독이 멈춤 | 이 API 안에서 돌아야 하는데 스레드가 죽음 |
+| `outage` | MES 가 응답하지 않음(rest) | 상대 장애 연속 주기 ≥ 1 |
+| `stalled` | MES 가 가져가지 않음(table) | 가장 오래된 미수신 건이 `MES_CONSUME_WARN_S` 를 넘음 — MES 가 꺼졌거나 **다른 DB 를 보고 있다** |
+| `held` | MES 가 거부해 보류된 건이 있음 | 보류 ≥ 1 |
+| `fake` | 가짜 전송(시험용) | `MES_REST_FAKE=true` |
+| `pending` | 연계 중(곧 나감) | 미전송 또는 미수신 ≥ 1 |
+| `ok` | 밀린 건 없음 | |
+
+`message` 는 현장 말 한 줄이다(화면이 그대로 띄운다). `unconsumed` = 적재됐는데 MES 가 아직 안 가져간
+건수, `watchdog_running` = 이 API 안의 워치독이 도는가(`null` = 별도 프로세스이거나 꺼 둠),
+`watchdog_last_cycle_age_s` = 마지막으로 한 바퀴 돈 지 몇 초.
+
 ## 7. 설정 항목
 
 AIVIS 측 환경변수. MES 담당자는 굵게 표시된 두 개만 정해 주면 된다.
@@ -361,8 +421,17 @@ AIVIS 측 환경변수. MES 담당자는 굵게 표시된 두 개만 정해 주�
 | `MES_HELD_RETRY_INTERVAL_S` | `600` | 보류 행을 다시 시도하는 긴 주기(초). 0 이하 = 자동 재시도 없이 수동만 (2026-12-01) |
 | `MES_CONSUME_WARN_S` | `300` | table: 스테이징 후 이 시간이 지나도 MES 가 안 가져가면 경고. 0 이하 = 끔 (2026-12-01) |
 | `MES_RATE_BASIS` | `consumed` | 연계율 합격 판정 기준 `consumed`\|`synced`(§6.2). table 모드에만 영향 (2026-12-01) |
+| `MES_CONSUME_WARN_REPEAT_S` | `3600` | 미수신 경고를 다시 남기는 간격(초). 0 이하 = 처음 한 번만 (2026-12-11) |
+| `MES_IF_RETENTION_DAYS` | `0` | MES 가 가져간 연계 행의 보관기한(일). **0 = 지우지 않음**(§6.4) (2026-12-11) |
+| `MES_IF_RETENTION_INTERVAL_S` | `3600` | 정리 주기(초) |
+| `MES_IF_RETENTION_BATCH` | `5000` | 한 번에 지우는 행 수 |
+
+`MES_MODE` 는 대소문자·앞뒤 공백을 가리지 않는다(2026-12-11 — 종전엔 ` Table ` 처럼 적으면 워치독은 table 로
+보는데 검사 저장은 아닌 줄 알아, 같은 트랜잭션 적재가 빠지고 워치독 주기만큼 늦게 들어갔다).
 
 ① 테이블 방식은 AIVIS 와 MES 가 **같은 PostgreSQL** 을 보거나, MES 가 AIVIS DB 에 읽기/부분쓰기 계정으로 접속하는 형태를 전제한다. 별도 DB 를 써야 한다면 스테이징 테이블 복제 방식을 별도 협의한다.
+MES 의 `MES_AIVIS_DB_URL` 이 AIVIS 의 DB 와 다른 곳을 가리키면 AIVIS 는 적재를 계속하지만 아무도 가져가지 않는다 —
+`state=stalled`("MES 프로그램이 켜져 있는지, 같은 DB 를 보는지 확인하세요")로 드러난다.
 
 ---
 
