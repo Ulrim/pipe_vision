@@ -223,6 +223,51 @@ Python(`aivis_types`)과 TS(`ts/src/index.ts`)의 필드명/타입은 1:1 일치
 **연계 표 정리·색인** — `MES_IF_RETENTION_DAYS`(기본 0 = 지우지 않음), `python -m mes.cli prune|ensure-indexes`.
 `docs/MES_INTERFACE.md` §6.4.
 
+### 2026-12-11 테스터 지적 보완 (응답 필드는 추가만)
+
+**저장 실패 백업의 자동 재처리(결함 S-01·S-05)** — DB 저장이 실패하면 `POST /inspection` 은 종전대로
+201 `{status:"queued"}` 로 답하고 파일로 백업한다. 달라진 것: API 가 `AIVIS_LOCAL_QUEUE_RETRY_S`(기본 30초,
+0 = 끔)마다 **스스로 다시 넣는다.** 밀린 동안에는 아래에 드러난다.
+
+| 어디 | 필드 | 뜻 |
+|---|---|---|
+| `GET /health` | `db_write` | `ok`\|`failing`\|`unknown` — **마지막 검사결과 저장 시도**의 성패(기동 뒤 시도가 없으면 unknown). `SELECT 1` 은 DB 를 쓸 수 없어도 통과한다 |
+| | `store_pending`, `store_oldest_age_s` | DB 에 넣지 못해 파일로 보관 중인 검사결과 건수 · 가장 오래된 건의 나이(초) |
+| | `degraded`, `degraded_reasons` | 위가 나쁘면 true + 사유(`db_down`\|`db_write_failing`\|`store_pending`). **`status`·`db` 는 종전 그대로**(DB 에 닿으면 ok) — 런처·자동 업데이트의 정상 확인은 바뀌지 않는다 |
+| `GET /system/status` | `inspection.store_pending`·`store_oldest_age_s`·`store_last_error`·`db_write` | 같은 값. 밀린 게 있으면 `recent_errors` 맨 앞에 한 줄이 선다(DB 를 못 쓰는 동안은 sys_log 에도 오류가 안 남는다) |
+| `GET /kpi/summary` | `store_pending_count` | 그 달에 검사했지만 아직 DB 에 없는 건수. **저장·연계율(`storage_mes_rate_pct`·`mes_consumed_rate_pct`)의 분모에 들어간다** — 종전엔 저장 실패한 검사가 분모에서도 빠져 100% 로 나왔다. 자동 재처리로 들어가면 0 |
+| `POST /inspection/retry-queue` | 응답 `error` | 수동 재처리(종전대로 quality+). 아직 못 넣은 건이 있을 때의 사유 |
+
+재처리 규칙: DB 에 닿지 못하는 실패면 그 회차를 멈추고(다음 주기에 다시), 그 건만의 문제(기준정보에 없는 품목 등)면
+그 파일은 두고 다음 파일로 간다. 읽을 수 없는 백업 파일은 지우지 않고 `….json.bad` 로 남긴다. 다시 넣은 건은
+WS 로 다시 알리지 않는다(이미 지난 검사).
+
+**계정 확인(결함 S-04)** — 로그인 토큰은 서명·만료뿐 아니라 요청마다 **계정이 실제로 있고, 켜져 있고, 토큰의 권한이
+지금 권한과 같은지** 본다. 없는 계정·중지된 계정·권한이 바뀐 계정의 토큰은 401(다시 로그인). `WS /ws/live` 도 같다
+(1008). 서비스 토큰(`X-Service-Token`) 경로는 계정이 아니므로 그대로다. DB 에 닿지 못할 때는 이 API 프로세스가 전에
+확인한 계정만 통과시키고 그 밖은 503. MES(:8100)는 계정 표가 없어 종전대로 서명·만료만 본다.
+
+**검사 목록 `GET /inspection`**
+
+- `from`·`to` 가 **날짜만**(`YYYY-MM-DD`) 오면 **한국 날짜의 하루**로 읽는다 — `from` 은 그날 0시(KST), `to` 는
+  그날 전체 포함. 종전엔 0시 UTC 로 읽었다(한국 9시 이전 검사가 전날로, 끝 날짜는 0시 정각 것만).
+  시각까지 준 경우(`…T05:00:00Z`)는 종전 그대로 그 시각 이상·이하. 형식이 틀리면 422.
+- 조건에 맞는 전체 건수 = 응답 헤더 **`X-Total-Count`**(limit·offset 과 무관). 본문은 종전대로 배열.
+  다른 출처의 브라우저도 읽을 수 있게 CORS `Access-Control-Expose-Headers` 에 넣었다.
+- `GET /inspection/stats` 의 `from`·`to` 는 바꾸지 않았다(날짜만 보내면 여전히 0시 UTC).
+
+**그 밖**
+
+- `GET /system/status`·`GET /master/active`: `consecutive_ng_threshold`(연속 NG 알람 임계값,
+  `AIVIS_CONSEC_NG_THRESHOLD`). `/master/active` 는 오더가 없으면 본문이 null 이므로 `/system/status` 쪽이 항상 있다.
+- `POST /inspection/status`(워커 하트비트): `error` 는 **한국어 요약**(무슨 일인지 + 무엇을 볼지), 예외 원문은
+  `error_detail`. `GET /system/stations` 의 각 스테이션과 WS `status` 이벤트에도 `error_detail` 이 나간다.
+  구 워커(원문만 보냄)는 `error` 가 원문, `error_detail` 은 null.
+- `GET /kpi/report?fmt=pdf`: 시스템에 한글 TTF 가 있으면 PDF 에 **넣는다**(나눔·은글꼴·백묵 등, 또는
+  `AIVIS_PDF_FONT=<ttf 경로>`). 없으면 종전 방식(임베드 안 되는 CID 글꼴) + 경고 로그 — 파이에는
+  `sudo apt install fonts-nanum` 을 권한다.
+- 대시보드 '새 버전 확인' 이 보는 브랜치 기본값 `main`(환경변수 `AIVIS_BRANCH` 우선).
+
 ### 2026-12-02 현장 작업지시 선택
 
 | 메서드 | 경로 | 권한 | 설명 |

@@ -105,5 +105,7 @@ DB 인터페이스 테이블 방식. 검사결과의 식별자+판정 핵심값�
 - `core/inspection_service.save_inspection()` 가 한 트랜잭션에서
   `inspection` INSERT + (table 모드) `mes_quality_if` 멱등 INSERT 를 함께 커밋.
 - 저장 실패 시 라우터가 롤백 후 `core/local_queue` 로 검사결과 JSON 을 파일 백업(원자적 write),
-  `POST /inspection` 은 `status=queued` 응답. 워치독/`POST /inspection/retry-queue` 가 재처리.
+  `POST /inspection` 은 `status=queued` 응답. **API 안의 주기 재처리**(`AIVIS_LOCAL_QUEUE_RETRY_S`, 기본 30초,
+  2026-12-11 — 종전엔 수동뿐이었다)와 `POST /inspection/retry-queue` 가 다시 넣는다. 밀린 건수는
+  `/health`·`/system/status`·KPI `store_pending_count` 에 나온다(`docs/API.md` 2026-12-11 절).
 - MES 멱등키 중복은 스테이징을 건너뛰어 중복 적재를 방지.
