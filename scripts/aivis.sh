@@ -6,7 +6,7 @@
 #   bash scripts/aivis.sh              # 번호 선택 메뉴
 #   bash scripts/aivis.sh <명령>       # 자동화/원격용 직접 실행
 #
-# 명령: start | stop | restart | status | monitor | update | logs | urls | backup | selftest | help
+# 명령: start | stop | restart | status | monitor | update | logs | urls | backup | selftest | autoupdate | help
 #
 # 환경변수(선택):
 #   AIVIS_HOME=/var/lib/aivis   데이터 루트(로그·PID 저장)
@@ -199,6 +199,24 @@ cmd_update() {
   bash "$SCRIPT_DIR/aivis-update.sh" "$@"
 }
 
+# 자동 업데이트(2026-12-11) — 매일 새벽 타이머가 scripts/aivis-autoupdate.sh 를 부른다.
+#   on|off  켜기·끄기(끄면 $AIVIS_HOME/update/auto.off 가 생긴다 — 대시보드에서 끈 것과 같다)
+#   status  마지막 결과   check  지금 적용할 것이 있는지 보기만   now  지금 적용(sudo 필요)
+cmd_autoupdate() {
+  local sub="${1:-status}" off="$AIVIS_HOME/update/auto.off"
+  case "$sub" in
+    on)  rm -f "$off" 2>/dev/null || sudo rm -f "$off"; ok "자동 업데이트를 켰습니다."
+         [ -f /etc/systemd/system/aivis-autoupdate.timer ] || warn "타이머가 설치되어 있지 않습니다:  sudo bash scripts/aivis-install-service.sh --autoupdate-only" ;;
+    off) mkdir -p "$AIVIS_HOME/update" 2>/dev/null; { date > "$off"; } 2>/dev/null || sudo sh -c "date > '$off'"
+         ok "자동 업데이트를 껐습니다. 수동 업데이트(메뉴·대시보드)는 그대로 됩니다." ;;
+    status) bash "$SCRIPT_DIR/aivis-autoupdate.sh" --status
+            command -v systemctl >/dev/null 2>&1 && systemctl list-timers aivis-autoupdate.timer --no-pager 2>/dev/null | sed -n '1,3p' ;;
+    check) bash "$SCRIPT_DIR/aivis-autoupdate.sh" --check ;;
+    now)   shift || true; if [ "$(id -u)" = "0" ]; then bash "$SCRIPT_DIR/aivis-autoupdate.sh" "$@"; else sudo -E bash "$SCRIPT_DIR/aivis-autoupdate.sh" "$@"; fi ;;
+    *) err "사용법: aivis.sh autoupdate on|off|status|check|now"; return 2 ;;
+  esac
+}
+
 # 자체 점검(2026-12-03) — 검사기 + MES 를 임시 폴더·다른 포트에 따로 띄워 수주부터 출하까지 돌려 본다.
 # 운영 DB·운영 포트·카메라는 건드리지 않는다(시뮬레이터). 업데이트 뒤에 한 번 돌려 보면 된다.
 cmd_selftest() {
@@ -264,6 +282,7 @@ AIVIS 통합 조작
   status    상태 보기(1회 요약)
   monitor   실시간 모니터(Ctrl+C 종료)
   update    프로그램 업데이트 (scripts/aivis-update.sh)
+  autoupdate on|off|status|check|now   자동 업데이트(매일 새벽 — 검사 중이면 건너뜀, 실패하면 되돌림)
   logs      로그 보기(실시간)
   urls      접속 주소 표시
   backup    검사 DB 백업(지금 1회). 보관 위치 AIVIS_BACKUP_DIR(기본 $AIVIS_HOME/backups)
@@ -349,6 +368,7 @@ case "$CMD" in
   urls)    show_urls ;;
   backup)  cmd_backup ;;
   selftest) cmd_selftest "$@" ;;
+  autoupdate) cmd_autoupdate "$@" ;;
   menu)    menu ;;
   help|-h|--help) usage ;;
   "")

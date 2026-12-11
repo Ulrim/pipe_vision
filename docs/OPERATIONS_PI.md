@@ -435,6 +435,37 @@ bash scripts/aivis.sh urls
 > 않으면 화면이 "다시 시작해야 적용됩니다" 라고 알려주며, 그때는 아래
 > §5-1 의 `bash scripts/aivis.sh restart` 를 한 번 실행해야 합니다.
 
+### 5-0. 자동 업데이트 (2026-12-11)
+
+부팅 자동시작을 등록하면(§2) **자동 업데이트 타이머도 함께 등록**된다. 매일 03:30 경(밤에 전원을 꺼 두는
+현장은 켤 때 한 번) 새 버전을 확인해 적용한다. 사람이 할 일은 없다.
+
+| 안전 장치 | 내용 |
+|---|---|
+| 검사 중이면 건너뜀 | 마지막 검사 후 20분(`AIVIS_AUTOUPDATE_IDLE_MIN`)이 지나야 적용. 재시작 직전에도 다시 본다 |
+| 시험을 통과한 버전만 | 그 버전이 자동 시험(GitHub Actions)을 통과했을 때만 받는다. 실패·진행 중·확인 불가면 그날은 건너뜀 |
+| 먼저 백업 | 적용 전에 검사 DB·MES DB 를 백업한다(§7 의 백업과 같은 방식) |
+| 기존 프로그램은 계속 돈다 | 코드 받기·화면 다시 만들기 동안 검사는 그대로 돌고, 마지막 재시작만 수십 초 |
+| 정상 확인 후 확정 | 재시작 뒤 서비스·API·MES 가 답하는지 본다. 아니면 **이전 버전으로 되돌리고** 다시 시작 |
+| 같은 실패 반복 안 함 | 되돌린 버전은 더 새로운 버전이 나올 때까지 다시 받지 않는다 |
+| 데이터는 그대로 | 검사 DB·사진·스풀은 `/var/lib/aivis` 에 있어 업데이트·되돌리기와 무관 |
+
+```bash
+bash scripts/aivis.sh autoupdate status   # 마지막 결과와 다음 실행 시각
+bash scripts/aivis.sh autoupdate check    # 지금 적용할 것이 있는지 보기만
+bash scripts/aivis.sh autoupdate off      # 끄기(납품 직전 등 버전을 고정하고 싶을 때)   on = 다시 켜기
+bash scripts/aivis.sh autoupdate now      # 지금 적용(sudo)
+sudo bash scripts/aivis-install-service.sh --autoupdate-only   # 이미 설치한 파이에 타이머만 추가
+```
+
+- 켜기·끄기와 마지막 결과는 대시보드 **[프로그램 업데이트]** 화면의 '자동 업데이트' 칸에서도 본다(관리자).
+- 워커만 도는 2호기 이상(`aivis-vision*.service`)에도 같은 명령으로 타이머를 단다. 그 파이는 서비스가
+  살아 있는지로 정상 여부를 본다.
+- 설정은 `/etc/aivis/standalone.env`(워커 전용은 `worker.env`)에 적는다: `AIVIS_AUTO_UPDATE=off`,
+  `AIVIS_BRANCH`, `AIVIS_AUTOUPDATE_IDLE_MIN`, `AIVIS_AUTOUPDATE_REQUIRE_CI`, `AIVIS_AUTOUPDATE_HEALTH_S`.
+- 인터넷이 없는 현장에서는 "새 버전을 확인하지 못했습니다" 로 조용히 건너뛴다(검사에 영향 없음).
+- 로그: `journalctl -u aivis-autoupdate.service -n 50`, `/var/lib/aivis/update/auto.log`.
+
 ### 5-1. 터미널에서 (원격 점검·문제 해결용)
 
 ```bash
@@ -483,9 +514,9 @@ bash scripts/aivis.sh selftest
 1. 화면에 나온 **[실패]** 줄과 그 아래 안내를 그대로 캡처해 개발사에 전달한다.
 2. 급하게 생산을 돌려야 하면 이전 버전으로 되돌린다:
    ```bash
-   bash scripts/aivis-update.sh --rollback
-   bash scripts/aivis.sh restart
+   bash scripts/aivis-update.sh --rollback --restart
    ```
+   되돌릴 때도 바뀐 화면·패키지를 다시 만든다(2026-12-11 — 종전에는 코드만 되돌려 화면이 새 버전 것으로 남았다).
 3. 인터넷이 안 되는 현장이면 업데이트는 실패한다(정상). 사무실에서 USB 로 코드를
    받아오거나, 파이를 잠시 인터넷 되는 망에 연결한 뒤 다시 시도한다.
 
@@ -704,6 +735,7 @@ USB 허브·연장선을 거치지 않는지 확인한다. 전원 부족은 카�
 |---|---|
 | `scripts/aivis.sh` | 통합 조작 메뉴(시작/중지/상태/모니터/업데이트/로그/주소) |
 | `scripts/aivis-update.sh` | 원클릭 업데이트 + 롤백 |
+| `scripts/aivis-autoupdate.sh` | 자동 업데이트(매일 새벽 타이머 — 검사 중 건너뜀, 시험 통과 확인, 실패 시 되돌림) |
 | `scripts/aivis-monitor.py` | 터미널 실시간 모니터(표준 라이브러리만 사용) |
 | `scripts/aivis-install-service.sh` | 부팅 자동시작 등록/해제 |
 | `scripts/aivis-standalone.sh` | 실제 스택 기동(위 스크립트들이 호출) |

@@ -1,0 +1,12 @@
+# AIVIS 자동 업데이트 — 매일 03:30(현장 시각, 백업 02:20 뒤). 밤에 전원을 꺼 두는 현장은 켤 때 1회 실행한다.
+# 검사 중이면 스스로 건너뛰므로(마지막 검사 후 20분) 생산 중에는 재시작하지 않는다.
+[Unit]
+Description=AIVIS 자동 업데이트 매일 확인
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

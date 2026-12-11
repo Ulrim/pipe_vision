@@ -182,6 +182,11 @@ DB·사진 = Supabase, 검사 = 현장 파이 워커(`AIVIS_STORAGE_BACKEND=api`
 `AIVIS_REMOTE_RETENTION_DAYS`. **현장 NAS 보관(2026-10-21, Synology)**: 파이가 원본·결과 사진 전부를 내부망 NAS 에도
 쓴다(`AIVIS_ARCHIVE_DIR`, 표식 파일 `.aivis-nas` 가 있을 때만 — 마운트 안 되면 파이 스풀에 모았다가 옮긴다) →
 정상품 원본까지 영구 보관, 클라우드는 최근분만(`docs/OPERATIONS_PI.md` §15). 절차 `deploy/DEPLOYMENT.md`. 현장 단독(오프라인)은 `docs/OPERATIONS_PI.md`.
+**자동 업데이트(2026-12-11)**: 파이는 매일 새벽 타이머(`deploy/aivis-autoupdate.timer` → `scripts/aivis-autoupdate.sh`)로
+새 버전을 받는다 — 검사 중이면 건너뛰고, 자동 시험(CI)을 통과한 커밋만, 적용 전 DB 백업, 재시작 뒤 서비스·API·MES 가
+답하지 않으면 이전 버전으로 되돌린다(되돌린 버전은 다시 받지 않는다). 그래서 **main 에 올린 것은 다음 날 새벽 현장에
+나간다** — main 은 항상 배포 가능한 상태로 둔다. 켜기·끄기 `aivis.sh autoupdate on|off`·대시보드 [프로그램 업데이트],
+절차 `docs/OPERATIONS_PI.md` §5-0.
 
 **런타임 토폴로지**: 단일 산업용 PC에 Docker Compose로 `vision`(검사 워커, GPU 가능), `api`(FastAPI), `postgres`, `minio`, `hmi`(정적 서빙), `dashboard`(정적 서빙) 컨테이너를 띄운다. 트리거 이벤트 → `vision` 워커가 동기 처리(<300ms) → 결과를 `api`에 POST → DB/MinIO 저장 → WebSocket으로 HMI 푸시 → 백그라운드 큐로 MES 연계.
 

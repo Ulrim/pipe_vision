@@ -253,3 +253,41 @@ def start_update(*, restart: bool = True) -> tuple[bool, str]:
         }
     )
     return True, "업데이트를 시작했습니다."
+
+
+# ---- 자동 업데이트(매일 새벽 타이머 — scripts/aivis-autoupdate.sh, 2026-12-11) ----------------
+#
+# 실행은 systemd 타이머가 한다(API 는 관여하지 않는다 — API 가 죽어 있어도 돌아야 한다).
+# 여기서는 화면이 보여 줄 상태를 읽고, 켜기·끄기 표식 파일만 만든다.
+AUTO_STATUS_FILE = STATE_DIR / "auto.json"
+AUTO_OFF_FILE = STATE_DIR / "auto.off"
+AUTO_TIMER_UNIT = Path("/etc/systemd/system/aivis-autoupdate.timer")
+
+
+def auto_status() -> dict[str, Any]:
+    """자동 업데이트 상태 — 설치 여부, 켜짐 여부, 마지막 실행 결과."""
+    try:
+        last = json.loads(AUTO_STATUS_FILE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — 아직 한 번도 안 돌았거나 읽기 실패
+        last = {}
+    env_off = os.getenv("AIVIS_AUTO_UPDATE", "on").strip().lower() in ("off", "false", "0", "no")
+    return {
+        "installed": AUTO_TIMER_UNIT.exists(),
+        "enabled": not env_off and not AUTO_OFF_FILE.exists(),
+        "locked_off": env_off,          # 환경변수로 꺼 둔 경우 — 화면에서 켤 수 없다
+        "schedule": "매일 03:30 경",
+        "last_run_at": last.get("last_run_at"),
+        "result": last.get("result"),   # updated | up_to_date | skipped | rolled_back | failed
+        "message": last.get("message"),
+        "last_applied_at": last.get("last_applied_at"),
+    }
+
+
+def set_auto_enabled(enabled: bool) -> dict[str, Any]:
+    """자동 업데이트 켜기·끄기(표식 파일). 수동 업데이트에는 영향이 없다."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if enabled:
+        AUTO_OFF_FILE.unlink(missing_ok=True)
+    else:
+        AUTO_OFF_FILE.write_text(time.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
+    return auto_status()

@@ -21,6 +21,10 @@ def _isolate_state(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "STATE_DIR", tmp_path / "update")
     monkeypatch.setattr(updater, "STATE_FILE", tmp_path / "update" / "state.json")
     monkeypatch.setattr(updater, "LOG_FILE", tmp_path / "update" / "last.log")
+    monkeypatch.setattr(updater, "AUTO_STATUS_FILE", tmp_path / "update" / "auto.json")
+    monkeypatch.setattr(updater, "AUTO_OFF_FILE", tmp_path / "update" / "auto.off")
+    monkeypatch.setattr(updater, "AUTO_TIMER_UNIT", tmp_path / "aivis-autoupdate.timer")
+    monkeypatch.delenv("AIVIS_AUTO_UPDATE", raising=False)
 
 
 # --- 권한 ------------------------------------------------------------------
@@ -41,7 +45,7 @@ def test_update_info_shape(client, auth):
     r = client.get("/system/update", headers=auth("admin1"))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"current", "progress"}
+    assert set(body) == {"current", "progress", "auto"}
     assert set(body["current"]) >= {"available", "commit", "date", "subject"}
     prog = body["progress"]
     assert set(prog) >= {"state", "log_tail"}
@@ -165,3 +169,39 @@ def test_log_tail_is_bounded():
     updater.STATE_DIR.mkdir(parents=True, exist_ok=True)
     updater.LOG_FILE.write_text("\n".join(str(i) for i in range(500)), "utf-8")
     assert len(updater.get_state().log_tail) <= 40
+
+
+# --- 자동 업데이트(매일 새벽 타이머) 상태·켜기/끄기 (2026-12-11) -----------------
+def test_auto_update_status_and_toggle(client, auth, tmp_path):
+    """화면이 자동 업데이트 상태를 보고 끄고 켤 수 있다. 관리자만, 누가 바꿨는지 로그에 남는다."""
+    info = client.get("/system/update", headers=auth("admin1")).json()
+    assert info["auto"]["installed"] is False and info["auto"]["enabled"] is True
+    assert info["auto"]["result"] is None
+
+    assert client.put("/system/update/auto", json={"enabled": False}, headers=auth("qa1")).status_code == 403
+    r = client.put("/system/update/auto", json={"enabled": False}, headers=auth("admin1"))
+    assert r.status_code == 200 and r.json()["enabled"] is False
+    assert (tmp_path / "update" / "auto.off").exists()      # 스크립트가 보는 표식 파일
+    assert client.get("/system/update", headers=auth("admin1")).json()["auto"]["enabled"] is False
+
+    r = client.put("/system/update/auto", json={"enabled": True}, headers=auth("admin1"))
+    assert r.json()["enabled"] is True and not (tmp_path / "update" / "auto.off").exists()
+
+    logs = client.get("/logs?category=user", headers=auth("admin1")).json()
+    assert any("자동 업데이트" in (row.get("message") or "") for row in logs)
+
+
+def test_auto_update_shows_last_run(client, auth, tmp_path, monkeypatch):
+    """스크립트가 남긴 마지막 결과(되돌림 등)를 그대로 보여 준다. 환경변수로 끈 것은 화면에서 못 켠다."""
+    (tmp_path / "update").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "update" / "auto.json").write_text(json.dumps({
+        "last_run_at": 1796900000.0, "result": "rolled_back", "message": "새 버전이 정상으로 뜨지 않아 되돌렸습니다.",
+        "last_applied_at": 1796800000.0}), encoding="utf-8")
+    (tmp_path / "aivis-autoupdate.timer").write_text("[Timer]")
+    auto = client.get("/system/update", headers=auth("admin1")).json()["auto"]
+    assert auto["installed"] is True and auto["result"] == "rolled_back"
+    assert "되돌렸습니다" in auto["message"] and auto["last_applied_at"] == 1796800000.0
+
+    monkeypatch.setenv("AIVIS_AUTO_UPDATE", "off")
+    auto = client.get("/system/update", headers=auth("admin1")).json()["auto"]
+    assert auto["enabled"] is False and auto["locked_off"] is True

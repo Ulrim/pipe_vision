@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import type { UpdateInfo, UpdateRemote } from "@/api/endpoints";
-import { checkUpdate, fetchUpdateInfo, startUpdate } from "@/api/endpoints";
+import type { UpdateAuto, UpdateInfo, UpdateRemote } from "@/api/endpoints";
+import { checkUpdate, fetchUpdateInfo, setUpdateAuto, startUpdate } from "@/api/endpoints";
 import { useAuthStore } from "@/store/auth";
 
 /** 진행 상태 폴링 주기(ms). 업데이트는 수 분 걸리므로 3초면 충분하다. */
@@ -93,6 +93,11 @@ export function UpdatePage({ pollMs = POLL_MS }: { pollMs?: number } = {}): JSX.
   const check = useMutation({
     mutationFn: checkUpdate,
     onSuccess: (r) => setRemote(r),
+  });
+
+  const auto = useMutation({
+    mutationFn: (on: boolean) => setUpdateAuto(on),
+    onSuccess: () => void info.refetch(),
   });
 
   const start = useMutation({
@@ -195,6 +200,15 @@ export function UpdatePage({ pollMs = POLL_MS }: { pollMs?: number } = {}): JSX.
             {(info.error as Error)?.message}
           </div>
         </div>
+      )}
+
+      {data?.auto && (
+        <AutoUpdateCard
+          auto={data.auto}
+          busy={auto.isPending}
+          error={auto.isError ? (auto.error as Error).message : null}
+          onToggle={(on) => auto.mutate(on)}
+        />
       )}
 
       {/* 새 버전 확인 */}
@@ -459,6 +473,93 @@ function ConfirmDialog({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** 자동 업데이트 결과를 사람이 읽는 말로. */
+export const AUTO_RESULT_LABEL: Record<string, { text: string; tone: "ok" | "warn" | "ng" }> = {
+  updated: { text: "새 버전으로 바꿨습니다", tone: "ok" },
+  up_to_date: { text: "이미 최신 버전", tone: "ok" },
+  skipped: { text: "이번에는 건너뜀", tone: "warn" },
+  rolled_back: { text: "새 버전에 문제가 있어 이전 버전으로 되돌렸습니다", tone: "ng" },
+  failed: { text: "실패 — 점검이 필요합니다", tone: "ng" },
+};
+
+function fmtEpoch(sec: number | null | undefined): string {
+  if (!sec) return "-";
+  return new Date(sec * 1000).toLocaleString("ko-KR", { hour12: false });
+}
+
+/**
+ * 자동 업데이트 카드(2026-12-11) — 매일 새벽 타이머가 새 버전을 확인해 적용한다.
+ * 검사 중이면 건너뛰고, 새 버전이 정상으로 뜨지 않으면 스스로 이전 버전으로 되돌린다.
+ * 여기서는 상태를 보여 주고 켜기·끄기만 한다(납품 직전 등 버전을 고정하고 싶을 때 끈다).
+ */
+export function AutoUpdateCard({
+  auto,
+  busy,
+  error,
+  onToggle,
+}: {
+  auto: UpdateAuto;
+  busy: boolean;
+  error: string | null;
+  onToggle: (enabled: boolean) => void;
+}): JSX.Element {
+  const label = auto.result ? AUTO_RESULT_LABEL[auto.result] : null;
+  const tone = label?.tone === "ng" ? "bg-ng-bg text-ng-fg" : label?.tone === "warn" ? "bg-amber-50 text-amber-900" : "bg-ok-bg text-ok-fg";
+  return (
+    <div className="card space-y-3 p-4" data-testid="auto-update">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-base font-bold">자동 업데이트</h2>
+        <span
+          className={`rounded px-2 py-0.5 text-xs font-bold ${auto.enabled ? "bg-ok-bg text-ok-fg" : "bg-slate-200 text-slate-700"}`}
+          data-testid="auto-state"
+        >
+          {auto.enabled ? "켜짐" : "꺼짐"}
+        </span>
+        <button
+          type="button"
+          className="btn-ghost ml-auto"
+          data-testid="auto-toggle"
+          disabled={busy || auto.locked_off}
+          onClick={() => onToggle(!auto.enabled)}
+        >
+          {auto.enabled ? "끄기" : "켜기"}
+        </button>
+      </div>
+      <p className="text-sm text-slate-600">
+        {auto.schedule ?? "매일 새벽"}에 새 버전을 확인해 적용합니다. 검사 중이면 건너뛰고, 새 버전이 정상으로
+        뜨지 않으면 스스로 이전 버전으로 되돌립니다. 검사 데이터는 바뀌지 않습니다.
+      </p>
+      {!auto.installed && (
+        <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="auto-not-installed">
+          이 장비에는 자동 업데이트 타이머가 설치되어 있지 않습니다. 파이에서 한 번 실행하세요:{" "}
+          <code>sudo bash scripts/aivis-install-service.sh --autoupdate-only</code>
+        </p>
+      )}
+      {auto.locked_off && (
+        <p className="text-sm text-slate-500" data-testid="auto-locked">
+          설정 파일(AIVIS_AUTO_UPDATE=off)로 꺼 두어 여기서는 켤 수 없습니다.
+        </p>
+      )}
+      {auto.last_run_at ? (
+        <div className={`rounded-md p-3 text-sm ${tone}`} data-testid="auto-last">
+          <b>{label?.text ?? auto.result}</b> · {fmtEpoch(auto.last_run_at)}
+          {auto.message && <div className="mt-1">{auto.message}</div>}
+          {auto.last_applied_at && (
+            <div className="mt-1 text-xs opacity-80">마지막으로 새 버전을 적용한 때: {fmtEpoch(auto.last_applied_at)}</div>
+          )}
+        </div>
+      ) : (
+        <p className="text-sm text-slate-500" data-testid="auto-never">아직 자동 업데이트가 실행된 적이 없습니다.</p>
+      )}
+      {error && (
+        <p className="rounded-md bg-ng-bg p-3 text-sm text-ng-fg" data-testid="auto-error">
+          바꾸지 못했습니다: {error}
+        </p>
+      )}
     </div>
   );
 }

@@ -10,7 +10,9 @@ import { Role } from "@aivis/shared-types";
 const fetchUpdateInfo = vi.fn();
 const checkUpdate = vi.fn();
 const startUpdate = vi.fn();
+const setUpdateAuto = vi.fn();
 vi.mock("@/api/endpoints", () => ({
+  setUpdateAuto: (...a: unknown[]) => setUpdateAuto(...a),
   fetchUpdateInfo: (...a: unknown[]) => fetchUpdateInfo(...a),
   checkUpdate: (...a: unknown[]) => checkUpdate(...a),
   startUpdate: (...a: unknown[]) => startUpdate(...a),
@@ -380,5 +382,45 @@ describe("UpdatePage 표시 헬퍼", () => {
     expect(updatePhase({ state: "idle", started: false, offline: true })).toBe("idle");
     expect(updatePhase({ state: "success", started: false, offline: false })).toBe("success");
     expect(updatePhase({ state: "failed", started: false, offline: false })).toBe("failed");
+  });
+});
+
+describe("자동 업데이트 카드 (2026-12-11)", () => {
+  const autoOn = {
+    installed: true,
+    enabled: true,
+    schedule: "매일 03:30 경",
+    last_run_at: 1796900000,
+    result: "rolled_back" as const,
+    message: "새 버전(abc1234)이 정상으로 뜨지 않아 이전 버전으로 되돌렸습니다.",
+    last_applied_at: 1796800000,
+  };
+
+  beforeEach(() => {
+    useAuthStore.setState({ token: "t", username: "admin", role: Role.ADMIN });
+    setUpdateAuto.mockReset();
+  });
+
+  it("상태와 마지막 결과(되돌림)를 보여 주고, 끄기를 누르면 서버에 끔을 보낸다", async () => {
+    fetchUpdateInfo.mockResolvedValue({ ...base, auto: autoOn });
+    setUpdateAuto.mockResolvedValue({ ...autoOn, enabled: false });
+    renderApp(<UpdatePage />);
+    expect(await screen.findByTestId("auto-state")).toHaveTextContent("켜짐");
+    expect(screen.getByTestId("auto-last")).toHaveTextContent("이전 버전으로 되돌렸습니다");
+    expect(screen.queryByTestId("auto-not-installed")).toBeNull();
+    await userEvent.click(screen.getByTestId("auto-toggle"));
+    await waitFor(() => expect(setUpdateAuto).toHaveBeenCalledWith(false));
+  });
+
+  it("타이머가 없으면 설치 방법을 알려 준다. 옛 서버(auto 없음)에서는 카드를 숨긴다", async () => {
+    fetchUpdateInfo.mockResolvedValue({ ...base, auto: { ...autoOn, installed: false, last_run_at: null, result: null, message: null } });
+    const { unmount } = renderApp(<UpdatePage />);
+    expect(await screen.findByTestId("auto-not-installed")).toHaveTextContent("--autoupdate-only");
+    expect(screen.getByTestId("auto-never")).toBeInTheDocument();
+    unmount();
+    fetchUpdateInfo.mockResolvedValue(base);
+    renderApp(<UpdatePage />);
+    await screen.findByTestId("update-current");
+    expect(screen.queryByTestId("auto-update")).toBeNull();
   });
 });

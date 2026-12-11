@@ -24,12 +24,16 @@ DEST_UNIT="/etc/systemd/system/$UNIT_NAME"
 
 DO_UNINSTALL=false
 DO_START=true
+DO_AUTOUPDATE=true
+ONLY_AUTOUPDATE=false
 RUN_USER=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --uninstall) DO_UNINSTALL=true ;;
     --no-start)  DO_START=false ;;
+    --no-autoupdate) DO_AUTOUPDATE=false ;;
+    --autoupdate-only) ONLY_AUTOUPDATE=true ;;
     --user)      shift; [ $# -gt 0 ] || { echo "--user 뒤에 사용자 이름이 필요합니다."; exit 2; }; RUN_USER="$1" ;;
     -h|--help)   sed -n '3,/^# =\{10,\}/p' "${BASH_SOURCE[0]}" | sed 's/^#\( \|$\)//;s/^# \{0,1\}//'; exit 0 ;;
     *) echo "알 수 없는 옵션: $1"; exit 2 ;;
@@ -51,10 +55,33 @@ command -v systemctl >/dev/null 2>&1 \
 if $DO_UNINSTALL; then
   say "부팅 자동시작 등록을 해제합니다…"
   systemctl disable --now "$UNIT_NAME" 2>/dev/null || warn "서비스가 이미 꺼져 있거나 등록되어 있지 않습니다."
-  rm -f "$DEST_UNIT"
+  systemctl disable --now aivis-autoupdate.timer 2>/dev/null || true
+  rm -f "$DEST_UNIT" /etc/systemd/system/aivis-autoupdate.service /etc/systemd/system/aivis-autoupdate.timer
   systemctl daemon-reload
   ok "해제 완료. 이제 파이를 켜도 자동으로 시작하지 않습니다."
   say "직접 실행하려면:  bash scripts/aivis.sh start"
+  exit 0
+fi
+
+# 자동 업데이트 타이머(2026-12-11) — 매일 새벽 새 버전을 확인해 적용하고, 정상으로 안 뜨면 되돌린다.
+install_autoupdate() {
+  local src_s="$REPO/deploy/aivis-autoupdate.service" src_t="$REPO/deploy/aivis-autoupdate.timer"
+  [ -f "$src_s" ] && [ -f "$src_t" ] || { warn "자동 업데이트 유닛 원본이 없어 건너뜁니다."; return 0; }
+  sed -e "s|^ExecStart=.*|ExecStart=/bin/bash $REPO/scripts/aivis-autoupdate.sh|" "$src_s" \
+    > /etc/systemd/system/aivis-autoupdate.service || { warn "자동 업데이트 서비스 설치 실패"; return 0; }
+  install -m 0644 "$src_t" /etc/systemd/system/aivis-autoupdate.timer || { warn "자동 업데이트 타이머 설치 실패"; return 0; }
+  chmod 0644 /etc/systemd/system/aivis-autoupdate.service
+  systemctl daemon-reload
+  if systemctl enable --now aivis-autoupdate.timer; then
+    ok "자동 업데이트 등록 — 매일 03:30 경 새 버전을 확인합니다(검사 중이면 건너뜀, 실패하면 되돌림)."
+    say "  끄기:  bash $REPO/scripts/aivis.sh autoupdate off      지금 확인:  bash $REPO/scripts/aivis.sh autoupdate check"
+  else
+    warn "자동 업데이트 타이머를 켜지 못했습니다:  systemctl status aivis-autoupdate.timer"
+  fi
+}
+
+if $ONLY_AUTOUPDATE; then
+  install_autoupdate
   exit 0
 fi
 
@@ -123,6 +150,8 @@ else
   systemctl enable "$UNIT_NAME" || die "부팅 자동시작 등록 실패"
   ok "등록 완료(지금은 시작하지 않음). 시작:  sudo systemctl start $UNIT_NAME"
 fi
+
+if $DO_AUTOUPDATE; then install_autoupdate; else say "자동 업데이트는 등록하지 않았습니다(--no-autoupdate)."; fi
 
 say
 say "==============================================================="

@@ -1,0 +1,24 @@
+# AIVIS 자동 업데이트 — 1회 실행 서비스. aivis-autoupdate.timer 가 매일 새벽에 부른다 (2026-12-11).
+#
+# 설치(경로·사용자 자동 치환):  sudo bash /opt/aivis/scripts/aivis-install-service.sh
+# 켜기/끄기:   bash scripts/aivis.sh autoupdate on|off     (대시보드 '프로그램 업데이트' 화면에서도)
+# 지금 한 번:  sudo bash scripts/aivis-autoupdate.sh        결과: bash scripts/aivis.sh autoupdate status
+# 로그:        journalctl -u aivis-autoupdate.service -n 50   ·   /var/lib/aivis/update/auto.log
+#
+# root 로 돈다 — 서비스를 재시작해야 하기 때문이다. 코드 받기·빌드는 스크립트가 저장소 주인 계정으로 한다.
+# 하는 일·안전 장치(검사 중 건너뜀, 자동 시험 통과 확인, 실패 시 되돌리기)는 scripts/aivis-autoupdate.sh 머리말.
+[Unit]
+Description=AIVIS 자동 업데이트 (새 버전 확인 → 적용 → 정상 확인, 실패 시 되돌림)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/aivis/standalone.env
+EnvironmentFile=-/etc/aivis/worker.env
+Environment=AIVIS_HOME=/var/lib/aivis
+ExecStart=/bin/bash /opt/aivis/scripts/aivis-autoupdate.sh
+# 파이에서 화면 빌드까지 하면 10분 넘게 걸릴 수 있다.
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=idle

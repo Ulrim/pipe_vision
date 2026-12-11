@@ -16,7 +16,7 @@
 #   --dry-run          실제로 바꾸지 않고 "무엇을 할지"만 보여준다(네트워크 미사용)
 #   --restart          업데이트 후 서비스 자동 재시작(묻지 않음)
 #   --no-restart       재시작하지 않음(안내만)
-#   --rollback         직전 업데이트 이전 커밋으로 되돌린다
+#   --rollback         직전 업데이트 이전 커밋으로 되돌린다(바뀐 화면·패키지도 다시 만든다. --restart 와 함께 쓸 수 있다)
 #   --branch <이름>    대상 브랜치 지정(기본: 아래 AIVIS_BRANCH)
 #   --skip-build       코드만 받고 재빌드는 건너뜀
 #   -h, --help         도움말
@@ -121,6 +121,7 @@ echo "==============================================================="
 # =============================================================================
 # 롤백 모드
 # =============================================================================
+STASH_NAME=""
 if $DO_ROLLBACK; then
   step "롤백" "직전 업데이트 이전 커밋으로 되돌립니다"
   [ -f "$STATE_FILE" ] || die "되돌릴 기록이 없습니다($STATE_FILE). 이 파이에서 아직 업데이트를 한 적이 없습니다."
@@ -128,14 +129,22 @@ if $DO_ROLLBACK; then
   [ -n "$TARGET" ] || die "롤백 기록 파일이 비어 있습니다: $STATE_FILE"
   info "되돌릴 커밋: $TARGET"
   info "$(git -C "$REPO" log -1 --format='  %h %s (%ci)' "$TARGET" 2>/dev/null || echo '  (커밋 정보를 읽을 수 없음)')"
+  PREV_COMMIT="$(git -C "$REPO" rev-parse HEAD)"
+  PREV_BRANCH="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '(분리된 HEAD)')"
+  # 화면 빌드 산출물(dist) 같은 추적 파일 변경이 남아 있으면 되돌리기가 막힌다 — 지우지 않고 보관한다.
+  if [ -n "$(git -C "$REPO" status --porcelain 2>/dev/null)" ] && ! $DRY_RUN; then
+    STASH_NAME="aivis-rollback-$(date +%Y%m%d-%H%M%S)"
+    git -C "$REPO" stash push -u -m "$STASH_NAME" >/dev/null 2>&1 || STASH_NAME=""
+  fi
   run git -C "$REPO" checkout "$TARGET" || die "롤백 실패 — 로컬 변경이 남아 있을 수 있습니다. git -C '$REPO' status 확인"
   ok "코드를 이전 상태로 되돌렸습니다."
   info "이 상태는 '분리된 HEAD' 입니다. 다시 최신으로 가려면: bash scripts/aivis-update.sh"
-  info "프런트엔드/의존이 이전 버전과 다르면 재빌드가 필요할 수 있습니다."
-  info "서비스 재시작:  bash scripts/aivis.sh restart"
-  exit 0
+  # 되돌린 뒤에도 화면·파이썬 패키지가 새 버전 것이면 어긋난다 — 아래 [3/5]~[5/5] 로 바뀐 부분만 다시 만든다(2026-12-11).
+  TARGET_COMMIT="$(git -C "$REPO" rev-parse "$TARGET" 2>/dev/null || echo "$TARGET")"
+  NEW_COMMIT="$TARGET_COMMIT"
 fi
 
+if ! $DO_ROLLBACK; then
 # =============================================================================
 # [1/5] 사전 점검
 # =============================================================================
@@ -145,7 +154,6 @@ PREV_BRANCH="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '(
 info "현재 브랜치 : $PREV_BRANCH"
 info "현재 커밋   : $(git -C "$REPO" log -1 --format='%h %s' 2>/dev/null)"
 
-STASH_NAME=""
 DIRTY="$(git -C "$REPO" status --porcelain 2>/dev/null)"
 if [ -n "$DIRTY" ]; then
   CHANGED_N="$(printf '%s\n' "$DIRTY" | wc -l | tr -d ' ')"
@@ -214,6 +222,7 @@ else
 fi
 
 NEW_COMMIT="$(git -C "$REPO" rev-parse HEAD)"
+fi   # (롤백이 아닐 때만 [1/5]·[2/5])
 
 # =============================================================================
 # [3/5] 변경 분석 — 필요한 재빌드만 고른다
@@ -363,8 +372,13 @@ else
     if $DRY_RUN; then
       info "${C_Y}(모의)${C_0} systemctl restart $SERVICE_NAME"
     else
-      if systemctl restart "$SERVICE_NAME" 2>/dev/null || sudo systemctl restart "$SERVICE_NAME"; then
+      MAIN_PID="$(systemctl show -p MainPID --value "$SERVICE_NAME" 2>/dev/null || echo 0)"
+      if systemctl restart "$SERVICE_NAME" 2>/dev/null || sudo -n systemctl restart "$SERVICE_NAME" 2>/dev/null; then
         ok "서비스 재시작 완료 — 상태 확인:  systemctl status $SERVICE_NAME"
+      elif [ "${MAIN_PID:-0}" -gt 1 ] 2>/dev/null && kill -TERM "$MAIN_PID" 2>/dev/null; then
+        # 대시보드 버튼으로 돌린 업데이트는 서비스 안(권한 상승 불가)에서 실행된다. 유닛이 Restart=always 라
+        # 주 프로세스를 끝내면 systemd 가 약 10초 뒤 새 버전으로 다시 띄운다(2026-12-11).
+        ok "서비스를 끝냈습니다 — systemd 가 약 10초 뒤 새 버전으로 다시 시작합니다."
       else
         die "[5/5] 서비스 재시작 실패 — 로그 확인:  journalctl -u $SERVICE_NAME -n 50"
       fi
@@ -378,7 +392,7 @@ if $DRY_RUN; then
   echo "  ${C_G}모의 실행 완료${C_0} — 실제로는 아무것도 바뀌지 않았습니다."
   echo "  진짜로 업데이트하려면:  bash scripts/aivis-update.sh"
 else
-  echo "  ${C_G}업데이트 완료${C_0}  ($(git -C "$REPO" log -1 --format='%h %s'))"
+  echo "  ${C_G}$($DO_ROLLBACK && echo '되돌리기 완료' || echo '업데이트 완료')${C_0}  ($(git -C "$REPO" log -1 --format='%h %s'))"
   [ -n "$STASH_NAME" ] && echo "  보관된 로컬 변경: $STASH_NAME  (되살리기: git -C '$REPO' stash pop)"
   echo "  문제가 생기면 되돌리기:  bash scripts/aivis-update.sh --rollback"
 fi

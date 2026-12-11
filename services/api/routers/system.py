@@ -31,6 +31,7 @@ from aivis_types import LogCategory, Role
 from core import updater
 from core.config import get_settings
 from core.heartbeat import all_beats as heartbeat_all_beats
+from core.logging import write_log
 from core.heartbeat import get as heartbeat_get
 from core.training import is_training_lot, not_training
 from core.heartbeat import last_seen as heartbeat_last_seen
@@ -844,9 +845,27 @@ class UpdateProgress(BaseModel):
     log_tail: list[str] = []
 
 
+class UpdateAuto(BaseModel):
+    """자동 업데이트(매일 새벽 타이머) 상태 — scripts/aivis-autoupdate.sh 가 남긴 기록."""
+
+    installed: bool          # 타이머가 설치돼 있는가(없으면 화면이 설치 방법을 안내)
+    enabled: bool
+    locked_off: bool = False  # 환경변수(AIVIS_AUTO_UPDATE=off)로 꺼 둠 — 화면에서 못 켠다
+    schedule: Optional[str] = None
+    last_run_at: Optional[float] = None
+    result: Optional[str] = None     # updated | up_to_date | skipped | rolled_back | failed
+    message: Optional[str] = None
+    last_applied_at: Optional[float] = None
+
+
+class UpdateAutoIn(BaseModel):
+    enabled: bool
+
+
 class UpdateInfo(BaseModel):
     current: UpdateVersion
     progress: UpdateProgress
+    auto: Optional[UpdateAuto] = None
 
 
 class UpdateStartResult(BaseModel):
@@ -870,7 +889,26 @@ def get_update_info(
             restart_supported=updater.restart_supported(),
         ),
         progress=UpdateProgress(**updater.get_state().as_dict()),
+        auto=UpdateAuto(**updater.auto_status()),
     )
+
+
+@router.put("/update/auto", response_model=UpdateAuto)
+def set_update_auto(
+    body: UpdateAutoIn,
+    user: CurrentUser = Depends(require_min_role(Role.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    """자동 업데이트 켜기·끄기(관리자). 끄면 매일 새벽 확인을 건너뛴다 — 수동 업데이트는 그대로.
+
+    검사 중에는 스스로 건너뛰고 실패하면 되돌리므로 기본은 켜 두는 것이다. 중요한 납품 직전처럼
+    당분간 버전을 고정하고 싶을 때 끈다. 누가 언제 바꿨는지 로그에 남긴다.
+    """
+    out = updater.set_auto_enabled(body.enabled)
+    write_log(db, level="INFO", category=LogCategory.USER,
+              message=f"자동 업데이트 {'켬' if body.enabled else '끔'}",
+              payload={"by": user.username, "enabled": body.enabled})
+    return UpdateAuto(**out)
 
 
 @router.post("/update/check", response_model=UpdateRemote)

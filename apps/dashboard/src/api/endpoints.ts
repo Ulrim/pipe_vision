@@ -516,9 +516,33 @@ export interface UpdateProgress {
   log_tail: string[];
 }
 
+/** 자동 업데이트(매일 새벽 타이머 — scripts/aivis-autoupdate.sh) 상태. */
+export interface UpdateAuto {
+  /** 타이머가 설치돼 있는가. false 면 켜져 있어도 돌지 않는다(설치 안내를 보여 준다). */
+  installed: boolean;
+  enabled: boolean;
+  /** 환경변수(AIVIS_AUTO_UPDATE=off)로 꺼 둔 경우 — 화면에서 켤 수 없다. */
+  locked_off?: boolean;
+  schedule: string | null;
+  last_run_at: number | null;
+  result: "updated" | "up_to_date" | "skipped" | "rolled_back" | "failed" | null;
+  message: string | null;
+  last_applied_at: number | null;
+}
+
 export interface UpdateInfo {
   current: UpdateVersion;
   progress: UpdateProgress;
+  /** 옛 서버에는 없다. */
+  auto?: UpdateAuto | null;
+}
+
+/** PUT /system/update/auto — 자동 업데이트 켜기·끄기(admin). */
+export function setUpdateAuto(enabled: boolean): Promise<UpdateAuto> {
+  return requestJson<UpdateAuto>("/system/update/auto", {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
+  });
 }
 
 /** 원격 최신본 확인 결과. behind=0 이면 최신, reachable=false 면 인터넷/저장소 접근 실패. */
