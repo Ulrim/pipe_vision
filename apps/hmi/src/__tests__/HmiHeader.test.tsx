@@ -62,11 +62,11 @@ describe("HmiHeader (상단 상태 바)", () => {
     expect(h).toHaveAttribute("data-tone", "bad");
   });
 
-  it("튜브 미검출이면 경고로 표기한다(조명·배치 확인 신호)", () => {
+  it("찍었는데 제품을 못 찾으면 경고로 표기한다(조명·배치 확인 신호)", () => {
     setStatus({ detected: 0 });
     render(<HmiHeader />);
     const h = screen.getByTestId("header-health");
-    expect(h).toHaveTextContent("미검출");
+    expect(h).toHaveTextContent("제품 못 찾음");
     expect(h).toHaveAttribute("data-tone", "warn");
   });
 
@@ -78,19 +78,55 @@ describe("HmiHeader (상단 상태 바)", () => {
     expect(h).toHaveAttribute("data-tone", "idle");
   });
 
-  it("취득 오류가 오면 이상 상태로 표기한다", () => {
+  it("촬영 오류가 오면 이상 상태로 표기한다 — 작업자의 말로('취득' 이 아니라 카메라)", () => {
     setStatus({ error: "camera timeout" });
     render(<HmiHeader />);
-    expect(screen.getByTestId("header-health")).toHaveTextContent("취득 오류");
+    const h = screen.getByTestId("header-health");
+    expect(h).toHaveTextContent("카메라 오류");
+    expect(h).toHaveAttribute("data-tone", "bad");
   });
 
-  it("6초 넘게 하트비트가 없으면 '워커 응답 없음' 으로 바뀐다", () => {
-    setStatus({}, Date.now() - 7000);
+  it("6초 넘게 하트비트가 없으면 '검사기 응답 없음' 으로 바뀐다", () => {
+    setStatus({ detected: 18, expected: 20 }, Date.now() - 7000);
     render(<HmiHeader />);
     act(() => { vi.advanceTimersByTime(1100); });
-    expect(screen.getByTestId("header-health")).toHaveTextContent(
-      "워커 응답 없음",
-    );
+    const h = screen.getByTestId("header-health");
+    expect(h).toHaveTextContent("검사기 응답 없음");
+    // '워커' 는 현장에서 사람을 뜻한다 — 화면에 쓰지 않는다.
+    expect(h).not.toHaveTextContent("워커");
+    // 멈춘 검사기의 마지막 검출 수를 지금 것처럼 남겨 두지 않는다.
+    expect(screen.queryByTestId("header-detected")).toBeNull();
+  });
+
+  it("검출 수가 기준과 다르면 경고색과 기호로 표시한다", () => {
+    setStatus({ detected: 18, expected: 20 });
+    render(<HmiHeader />);
+    const d = screen.getByTestId("header-detected");
+    expect(d).toHaveAttribute("data-mismatch", "yes");
+    expect(d.querySelector('[data-icon="warn"]')).not.toBeNull();
+  });
+
+  it("이상 상태 배지는 평소보다 큰 글자로 띄운다(2m 거리)", () => {
+    useLiveStore.setState({ conn: "reconnecting" });
+    render(<HmiHeader />);
+    expect(screen.getByTestId("header-health").className).toContain("text-hmi-body");
+  });
+
+  it("메뉴 버튼은 장갑 터치 크기이고, 바깥을 누르면 닫힌다", () => {
+    setStatus();
+    render(<HmiHeader />);
+    const btn = screen.getByTestId("header-menu");
+    expect(btn.className).toContain("h-tap");
+    expect(btn.className).toContain("w-tap");
+    fireEvent.click(btn);
+    expect(screen.getByTestId("menu-logout").className).toContain("min-h-touch");
+    fireEvent.click(screen.getByTestId("header-menu-backdrop"));
+    expect(screen.queryByTestId("header-menu-panel")).toBeNull();
+  });
+
+  it("품목을 아직 모르면 '—' 대신 '품목 확인 중' 이라고 적는다", () => {
+    render(<HmiHeader />);
+    expect(screen.getByTestId("header-item")).toHaveTextContent("품목 확인 중");
   });
 
   it("정상 검사 중에는 무채색으로 둔다(색은 이상 상태 전용 — 고성능 HMI)", () => {

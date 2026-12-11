@@ -10,6 +10,7 @@
  * - **1장 촬영**: 지금 1장 찍어 평소처럼 검사·저장한다(제품이 안 보여도 남긴다).
  */
 import { useState } from "react";
+import { CameraIcon, CheckIcon, WarnIcon } from "./Icons";
 import type { LiveViewState } from "@aivis/shared-types";
 import {
   FOCUS_GOOD_RATIO,
@@ -97,11 +98,12 @@ function FocusBar({ st }: { st: LiveViewState | null }) {
           style={{ width: `${pct}%` }}
         />
       </div>
-      <p className="mt-1 text-hmi-cap text-gray-300">
+      <p className="mt-1 text-hmi-cap text-gray-200">
+        {ratio != null && good && <CheckIcon className="mr-1" />}
         {ratio == null
           ? "영상이 오면 표시됩니다"
           : good
-            ? "✔ 최고 근처 — 이 자리에서 렌즈를 고정하세요"
+            ? "최고 근처 — 이 자리에서 렌즈를 고정하세요"
             : "렌즈를 천천히 돌려 막대가 가장 길어지는 자리를 찾으세요"}
         {st?.focus != null && st.focus_peak != null && (
           <span className="ml-2 tabular-nums text-gray-400">
@@ -129,7 +131,7 @@ export function LiveView({ camId, onClose, pollMs }: LiveViewProps) {
       className="fixed inset-0 z-40 flex bg-gray-900 text-white"
       role="dialog"
       aria-modal="true"
-      aria-label={`라이브 뷰 ${camId}`}
+      aria-label={`카메라 보기 ${camId}`}
       data-testid="live-view"
     >
       {/* 영상 — 남는 공간을 전부 쓰되 비율은 카메라 그대로(검사 영역 좌표가 맞도록) */}
@@ -144,30 +146,30 @@ export function LiveView({ camId, onClose, pollMs }: LiveViewProps) {
           {frameUrl ? (
             <img
               src={frameUrl}
-              alt={`${camId} 라이브 영상`}
+              alt={`${camId} 카메라 영상`}
               className="h-full w-full object-fill"
               data-testid="live-frame"
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-hmi-body text-gray-400">
-              {ended ? "꺼짐" : "영상 기다리는 중…"}
+            <div className="flex h-full w-full items-center justify-center text-hmi-body font-bold text-gray-300">
+              {ended ? "영상이 꺼졌습니다" : "영상을 기다리는 중…"}
             </div>
           )}
           <Overlay roi={state?.roi} grid={grid} />
           {state?.streaming && (
-            <span className="absolute left-3 top-3 rounded-md bg-red-600 px-3 py-1 text-hmi-cap font-black">
-              ● LIVE
+            <span className="absolute left-3 top-3 rounded-md bg-red-600 px-3 py-1 text-hmi-sub font-black">
+              ● 실시간
             </span>
           )}
         </div>
       </div>
 
       {/* 오른쪽 패널 — 지표와 조작 */}
-      <aside className="flex w-[30rem] flex-none flex-col gap-4 overflow-y-auto border-l border-gray-700 p-4">
+      <aside className="flex w-[min(30rem,42vw)] flex-none flex-col gap-4 overflow-y-auto border-l border-gray-700 p-4">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-hmi-num font-black">라이브 뷰</h2>
-            <p className="text-hmi-cap text-gray-400">
+            <h2 className="text-hmi-num font-black">카메라 보기</h2>
+            <p className="text-hmi-cap text-gray-300">
               {camId}
               {state?.width ? ` · ${state.width}x${state.height}` : ""}
               {left != null ? ` · 남은 시간 ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : ""}
@@ -198,8 +200,9 @@ export function LiveView({ camId, onClose, pollMs }: LiveViewProps) {
         )}
 
         {error && (
-          <p className="rounded-xl bg-ng-bg p-3 text-hmi-body font-bold text-ng-fg" role="alert">
-            ⚠ {error}
+          <p className="rounded-xl bg-ng-bg p-3 text-hmi-sub font-bold text-ng-fg" role="alert">
+            <WarnIcon className="mr-2" />
+            {error}
           </p>
         )}
 
@@ -207,19 +210,19 @@ export function LiveView({ camId, onClose, pollMs }: LiveViewProps) {
 
         <dl className="grid grid-cols-3 gap-2 text-center" data-testid="live-exposure">
           <div className="rounded-lg bg-gray-800 p-2">
-            <dt className="text-hmi-cap text-gray-400">밝기</dt>
+            <dt className="text-hmi-cap text-gray-300">밝기(0~255)</dt>
             <dd className="text-hmi-body font-black tabular-nums">
               {state?.brightness != null ? Math.round(state.brightness) : "—"}
             </dd>
           </div>
           <div className="rounded-lg bg-gray-800 p-2">
-            <dt className="text-hmi-cap text-gray-400">포화</dt>
+            <dt className="text-hmi-cap text-gray-300">하얗게 날림</dt>
             <dd className="text-hmi-body font-black tabular-nums">
               {state?.saturated_pct != null ? `${state.saturated_pct.toFixed(1)}%` : "—"}
             </dd>
           </div>
           <div className="rounded-lg bg-gray-800 p-2">
-            <dt className="text-hmi-cap text-gray-400">암부</dt>
+            <dt className="text-hmi-cap text-gray-300">검게 뭉개짐</dt>
             <dd className="text-hmi-body font-black tabular-nums">
               {state?.dark_pct != null ? `${state.dark_pct.toFixed(0)}%` : "—"}
             </dd>
@@ -241,8 +244,8 @@ export function LiveView({ camId, onClose, pollMs }: LiveViewProps) {
         )}
 
         {state?.trigger && (
-          <p className="text-hmi-cap text-gray-400" data-testid="live-trigger">
-            영상 트리거 {state.trigger.mode ?? ""} · 움직임 {state.trigger.motion ?? "—"} · 변화{" "}
+          <p className="text-hmi-cap text-gray-300" data-testid="live-trigger">
+            자동 촬영 {state.trigger.mode ?? ""} · 움직임 {state.trigger.motion ?? "—"} · 변화{" "}
             {state.trigger.change ?? "—"}
           </p>
         )}
@@ -252,13 +255,14 @@ export function LiveView({ camId, onClose, pollMs }: LiveViewProps) {
             type="button"
             onClick={() => void capture()}
             disabled={captureSent || state?.capture_pending}
-            className="min-h-touch-lg w-full rounded-2xl bg-white text-hmi-num font-black text-gray-900 active:scale-95 disabled:opacity-50"
+            className="flex min-h-touch-lg w-full items-center justify-center gap-3 rounded-2xl bg-white text-hmi-num font-black text-gray-900 active:scale-95 disabled:opacity-50"
             data-testid="live-capture"
           >
-            📷 1장 촬영
+            <CameraIcon />
+            1장 촬영
           </button>
           {captureSent && (
-            <p className="text-center text-hmi-cap text-gray-300" role="status">
+            <p className="text-center text-hmi-sub font-bold text-white" role="status">
               촬영 요청됨 — 결과는 검사 화면에 뜹니다
             </p>
           )}

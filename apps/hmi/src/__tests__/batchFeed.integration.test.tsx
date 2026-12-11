@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "@/App";
 import { useLiveStore } from "@/store/liveStore";
@@ -81,7 +81,7 @@ describe("App 배치 통합 (다중 튜브 → 배치 카드 1개)", () => {
     // 튜브별 표기 4개.
     expect(screen.getAllByTestId("batch-tube")).toHaveLength(4);
     // NG 개수는 초대형 판정 텍스트에 실린다(재설계).
-    expect(screen.getByTestId("batch-verdict-text")).toHaveTextContent("NG 2");
+    expect(screen.getByTestId("batch-verdict-text")).toHaveTextContent("불량 2개");
     // 최근 검사(피드)에도 배치 요약 행 1개.
     expect(screen.getAllByTestId("batch-feed-row")).toHaveLength(1);
   });
@@ -145,11 +145,32 @@ describe("App 배치 통합 (다중 튜브 → 배치 카드 1개)", () => {
       data: { id: tubes[1].id, lot: "LOT-BATCH", defect_codes: ["SCR"] },
     });
 
+    // 그 판이 화면에 "불량 1개" 로 크게 떠 있는 동안은 같은 말을 또 하지 않는다.
+    // (종전에는 마지막 튜브 하나만 봐서, 마지막이 양품이면 불량 판 아래에 알람 줄이
+    //  또 떴다 — 2026-12-11 실측.)
+    await waitFor(() =>
+      expect(screen.getByTestId("batch-card")).toHaveAttribute("data-ng", "1"),
+    );
+    expect(screen.queryByTestId("ng-alarm")).not.toBeInTheDocument();
+
+    // 다음 판(전량 양품)이 지나가 화면이 조용해지면, 그 불량 판을 판 단위로 붙잡아 둔다.
+    const next = makeBatch(3, {
+      ngIdx: [],
+      inspected_at: "2026-07-06T09:00:05+09:00",
+      baseId: 2000,
+    });
+    for (const t of next) {
+      ws.triggerMessage({ event: "inspection", data: t });
+    }
     await waitFor(() =>
       expect(screen.getByTestId("ng-alarm-batch")).toBeInTheDocument(),
     );
     expect(screen.getByTestId("ng-alarm-batch")).toHaveTextContent(
-      "미확인 NG · 1/3개",
+      "확인하지 않은 불량 · 1/3개",
     );
+    // 알람 줄에서 바로 그 불량의 재확인을 연다.
+    fireEvent.click(screen.getByTestId("alarm-review"));
+    expect(await screen.findByTestId("review-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("review-tube")).toHaveTextContent("2번 튜브");
   });
 });

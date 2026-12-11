@@ -39,11 +39,13 @@ export function ImageView({
       }
       data-testid="image-view"
     >
+      {/* 사진이 뜨면 여백을 어둡게 — 결과 사진은 바탕이 검어서, 흰 여백 한가운데 검은 띠가
+          떠 있으면 사진이 깨진 것처럼 보였다(15.6" FHD 실측). */}
       <div
-        className={`flex items-center justify-center overflow-hidden bg-gray-50 ${
+        className={`flex items-center justify-center overflow-hidden ${
           fill
-            ? "min-h-0 w-full flex-1"
-            : "aspect-video w-full rounded-lg border-2 border-dashed border-gray-300"
+            ? `min-h-0 w-full flex-1 ${status === "ready" ? "bg-gray-900" : "bg-gray-100"}`
+            : "aspect-video w-full rounded-lg border-2 border-dashed border-gray-300 bg-gray-50"
         }`}
         data-status={status}
       >
@@ -56,14 +58,14 @@ export function ImageView({
           />
         ) : status === "loading" ? (
           <span
-            className="text-hmi text-gray-400 motion-safe:animate-pulse"
+            className="text-hmi-body font-bold text-gray-500 motion-safe:animate-pulse"
             data-testid="image-view-loading"
           >
-            불러오는 중…
+            사진 불러오는 중…
           </span>
         ) : (
-          <span className="text-hmi text-gray-400" data-testid="image-view-empty">
-            이미지 없음
+          <span className="text-hmi-body font-bold text-gray-500" data-testid="image-view-empty">
+            사진 없음
           </span>
         )}
       </div>

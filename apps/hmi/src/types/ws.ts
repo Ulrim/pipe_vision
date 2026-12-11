@@ -13,13 +13,22 @@ export interface InspectionEvent {
   data: InspectionResult;
 }
 
-/** event=alarm: NG 발생 시 1건 = 1알람. (연속 NG 카운트는 클라이언트가 집계.) */
+/**
+ * event=alarm: NG 발생 시 1건 = 1알람(kind "ng"). 서버는 연속 NG 임계에 닿으면
+ * kind "consecutive_ng" 를 **추가로** 보낸다 — 이쪽은 id·lot·defect_codes 가 없고
+ * count·threshold 가 온다(services/api/routers/inspection.py create_inspection).
+ */
 export interface AlarmEvent {
   event: "alarm";
   data: {
-    id: number | null;
-    lot: string;
-    defect_codes: DefectCode[] | null;
+    /** "ng"(단건) | "consecutive_ng"(연속). 옛 서버는 안 보낸다 → 단건으로 본다. */
+    kind?: string;
+    id?: number | null;
+    lot?: string;
+    defect_codes?: DefectCode[] | null;
+    /** consecutive_ng: 서버가 센 연속 NG 수와 서버 설정 임계. */
+    count?: number;
+    threshold?: number;
     /** 어느 스테이션의 알람인가(서버가 실어 준다). 2대 구성에서 화면 필터용. */
     cam_id?: string | null;
   };

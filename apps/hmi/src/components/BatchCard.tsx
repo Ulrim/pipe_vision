@@ -17,28 +17,48 @@
  * **색 사용 규칙(고성능 HMI / ISA-101)**: 전량 양품이면 무채색, NG 가 있을
  * 때만 화면이 빨강으로 바뀐다. 늘 초록인 화면은 작업자를 색에 둔감하게
  * 만들어 정작 NG 를 놓치게 하기 때문이다.
+ *
+ * **2026-12-11 (15.6" FHD 실제 화면을 보고 다듬음)**
+ * - NG 일 때 좌측 패널 전체가 포화 빨강이었다. 단일 카드(InspectionCard)가 스스로 금지한
+ *   바로 그 모양이다 — 연속 NG 알람 띠보다 패널이 더 세게 읽혔다. 단일 카드와 같이
+ *   연한 빨강 바탕 + 빨강 테두리로 맞추고, **불량 번호 타일만** 빨강으로 채운다. 그러면
+ *   조용한 타일 줄에서 눌러야 할 번호가 튄다.
+ * - 번호 타일이 44px(7.8mm)이라 장갑 손가락으로 옆 번호가 눌렸다 → 84px(15mm).
+ *   30개를 넘는 판은 자리가 모자라 56px 로 줄인다(넘치면 목록만 스크롤).
+ * - "NG 3" → "불량 3개" (단일 카드의 "불량" 과 같은 말). "빨간 번호를 누르면" 은 색을
+ *   못 보는 사람에게 통하지 않아 "✕ 번호를 누르면" 으로.
+ * - 다발 사진이야말로 작아서 안 보인다 → 단일 카드처럼 눌러서 크게 본다.
+ * - 재확인한 번호는 타일에 표시가 남는다.
  */
 import type { InspectionResult } from "@aivis/shared-types";
-import { tallyCodes } from "@/lib/stage";
 import { Verdict } from "@aivis/shared-types";
+import { tallyCodes } from "@/lib/stage";
+import type { BatchGroup } from "@/lib/batching";
+import { CheckIcon, CrossIcon } from "./Icons";
+import { ImageView } from "./ImageView";
+import { FrozenTag, ZoomHint } from "./InspectionCard";
 
 /** 전량 타일을 보여줄 수 있는 최대 개수.
  *
- * 15.6" 1920x1080 기준: 좌측 패널이 약 940px 라 44px 타일+여백이 한 줄에
- * 18개 들어가고, 본문 높이에 3줄은 여유롭다 → 48개까지는 전량 표시해도
- * 화면을 넘기지 않는다. (7" 800x480 일 때는 한 줄 7개·4줄이라 24 였다.) */
+ * 15.6" 1920x1080 기준: 좌측 패널이 약 940px. 84px 타일은 한 줄에 10개(30개 = 3줄),
+ * 30개를 넘으면 56px 타일로 한 줄에 15개(48개 = 4줄) — 본문 높이에 들어간다.
+ * (7" 800x480 일 때는 한 줄 7개·4줄이라 24 였다.) */
 export const ALL_TILES_LIMIT = 48;
-/** 임계를 넘었을 때 보여줄 NG 타일 최대 수. 더 있으면 "+n" 로 접는다. */
+/** 임계를 넘었을 때 보여줄 NG 타일 최대 수. 더 있으면 "외 n개" 로 접는다. */
 export const NG_TILES_LIMIT = 24;
-import type { BatchGroup } from "@/lib/batching";
-import { ImageView } from "./ImageView";
+/** 이 개수까지는 타일을 장갑 터치 크기(84px)로 그린다. */
+export const BIG_TILES_LIMIT = 30;
 
 export interface BatchCardProps {
   batch: BatchGroup;
   onReview?: (r: InspectionResult) => void;
+  /** 판정 이미지를 크게 보기 — 대표 튜브(모든 튜브가 같은 사진을 공유)를 넘긴다. */
+  onZoomImage?: (r: InspectionResult) => void;
+  /** 새 결과가 들어올 길이 막혔다 — 마지막 판정을 흐리고 표지를 붙인다. */
+  frozen?: boolean;
 }
 
-export function BatchCard({ batch, onReview }: BatchCardProps) {
+export function BatchCard({ batch, onReview, onZoomImage, frozen = false }: BatchCardProps) {
   const isNg = batch.verdict === Verdict.NG;
   const tally = tallyCodes(batch.tubes);
 
@@ -49,47 +69,56 @@ export function BatchCard({ batch, onReview }: BatchCardProps) {
     : batch.tubes;
   const shown = compact ? candidates.slice(0, NG_TILES_LIMIT) : candidates;
   const hiddenNg = compact ? candidates.length - shown.length : 0;
+  const big = shown.length <= BIG_TILES_LIMIT;
+  const representative =
+    batch.tubes.find((t) => t.id === batch.representativeId) ?? batch.tubes[0] ?? null;
+  const pendingReview = batch.tubes.filter(
+    (t) => t.final_verdict === Verdict.NG && !t.manual_verdict,
+  ).length;
 
   return (
     <section
-      className="flex min-h-0 flex-1 gap-2"
+      className="flex min-h-0 flex-1 gap-2 portrait:flex-col"
       data-testid="batch-card"
       data-verdict={batch.verdict}
       data-total={batch.total}
       data-ng={batch.ngCount}
-      aria-label={`배치 검사결과 ${batch.item_code}, 총 ${batch.total}개 중 NG ${batch.ngCount}개`}
+      data-frozen={frozen ? "yes" : "no"}
+      aria-label={`배치 검사결과 ${batch.item_code}, 총 ${batch.total}개 중 불량 ${batch.ngCount}개`}
     >
       {/* 좌: 이번 판의 결론 + 튜브별 상태. */}
       <div
-        className={`flex min-w-0 flex-[1.05] flex-col justify-between rounded-2xl border-4 p-3 ${
-          isNg ? "border-ng bg-ng" : "border-gray-300 bg-white"
+        className={`flex min-h-0 min-w-0 flex-[1.05] flex-col gap-3 overflow-hidden rounded-2xl border-4 p-3 ${
+          isNg ? "border-ng bg-ng-bg" : "border-gray-300 bg-white"
         }`}
       >
-        <div className="flex items-baseline gap-3">
+        {frozen && <FrozenTag />}
+
+        <div className={`flex flex-none items-center gap-4 ${frozen ? "opacity-50 grayscale" : ""}`}>
           <span
-            aria-hidden
-            className={`text-verdict font-black leading-none ${isNg ? "text-white" : "text-ok"}`}
+            className={`text-verdict leading-none ${isNg ? "text-ng" : "text-ok"}`}
+            data-testid="verdict-icon"
           >
-            {isNg ? "✕" : "✓"}
+            {isNg ? <CrossIcon strokeWidth={4.5} /> : <CheckIcon strokeWidth={4.5} />}
           </span>
           <div className="min-w-0">
             <div
-              className={`text-verdict font-black leading-none tracking-tight ${
-                isNg ? "text-white" : "text-gray-800"
+              className={`whitespace-nowrap text-verdict font-black leading-none tracking-tight ${
+                isNg ? "text-ng-fg" : "text-gray-800"
               }`}
               data-testid="batch-verdict-text"
             >
-              {isNg ? `NG ${batch.ngCount}` : "전량 양품"}
+              {isNg ? `불량 ${batch.ngCount}개` : "전량 양품"}
             </div>
             <div
-              className={`mt-1 text-hmi-body font-bold ${isNg ? "text-white/90" : "text-gray-600"}`}
+              className={`mt-2 text-hmi-body font-bold ${isNg ? "text-ng-fg" : "text-gray-600"}`}
             >
               총 {batch.total}개 검사 · 양품 {batch.okCount}개
             </div>
             {/* 무엇 때문에 NG 인가 — 번호만으로는 모른다. 유형별 개수를 적는다. */}
             {isNg && tally && (
               <div
-                className="mt-1 text-hmi-body font-black text-white"
+                className="text-hmi-body font-black text-ng-fg"
                 data-testid="batch-ng-tally"
               >
                 불량 사유: {tally}
@@ -98,11 +127,14 @@ export function BatchCard({ batch, onReview }: BatchCardProps) {
           </div>
         </div>
 
-        {/* 튜브별 상태 타일 — 어느 번호가 불량인지 한눈에. */}
+        {/* 튜브별 상태 타일 — 어느 번호가 불량인지 한눈에. 넘치면 이 목록만 스크롤한다. */}
         <ul
-          className="flex flex-wrap content-start gap-1.5"
+          className={`flex min-h-0 flex-1 flex-wrap content-start gap-2 overflow-y-auto overscroll-contain ${
+            frozen ? "opacity-50 grayscale" : ""
+          }`}
           data-testid="batch-tube-grid"
           data-compact={compact ? "yes" : "no"}
+          data-size={big ? "big" : "small"}
         >
           {shown.map((t, i) => (
             <TubeTile
@@ -110,42 +142,60 @@ export function BatchCard({ batch, onReview }: BatchCardProps) {
               tube={t}
               index={t.tube_index ?? i}
               onReview={onReview}
+              big={big}
             />
           ))}
           {hiddenNg > 0 && (
             <li
-              className="flex h-11 items-center px-2 text-hmi-cap font-black text-white"
+              className="flex h-tap items-center px-3 text-hmi-body font-black text-ng-fg"
               data-testid="batch-tube-more"
             >
-              +{hiddenNg}
+              외 {hiddenNg}개
             </li>
           )}
         </ul>
-        {compact && (
-          <p
-            className={`text-hmi-cap font-bold ${isNg ? "text-white/90" : "text-gray-600"}`}
-            data-testid="batch-compact-note"
-          >
-            불량 번호만 표시 · 양품 {batch.okCount}개
-          </p>
-        )}
 
-        {isNg && onReview && (
-          <p className="text-hmi-cap font-bold text-white">
-            빨간 번호를 누르면 재확인을 입력합니다.
-          </p>
+        {(compact || (isNg && onReview)) && (
+          <div className="flex-none text-hmi-sub font-bold text-gray-700">
+            {compact && (
+              <p data-testid="batch-compact-note">
+                불량 번호만 표시 · 양품 {batch.okCount}개
+              </p>
+            )}
+            {isNg && onReview && (
+              <p data-testid="batch-review-hint">
+                <span className="mr-1 text-ng">
+                  <CrossIcon />
+                </span>
+                번호를 누르면 재확인을 입력합니다
+                {pendingReview < batch.ngCount && (
+                  <span className="ml-2 text-gray-600">
+                    · 재확인 {batch.ngCount - pendingReview}/{batch.ngCount} 완료
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
         )}
       </div>
 
-      {/* 우: 배치 오버레이(모든 튜브가 박스로 표기된 판정 이미지). */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border-4 border-gray-300 bg-white">
+      {/* 우: 배치 오버레이(모든 튜브가 박스로 표기된 판정 이미지). 눌러서 전체 화면으로. */}
+      <button
+        type="button"
+        onClick={onZoomImage && representative ? () => onZoomImage(representative) : undefined}
+        disabled={!onZoomImage || !representative}
+        aria-label="판정 이미지 크게 보기"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border-4 border-gray-300 bg-white text-left enabled:active:scale-[0.99]"
+        data-testid="zoom-image"
+      >
         <ImageView
           label="판정 이미지"
           inspectionId={batch.representativeId}
           kind="result"
           fill
         />
-      </div>
+        {onZoomImage && representative && <ZoomHint />}
+      </button>
     </section>
   );
 }
@@ -154,13 +204,23 @@ function TubeTile({
   tube,
   index,
   onReview,
+  big,
 }: {
   tube: InspectionResult;
   index: number;
   onReview?: (r: InspectionResult) => void;
+  big: boolean;
 }) {
   const isNg = tube.final_verdict === Verdict.NG;
   const clickable = isNg && !!onReview;
+  const reviewed = isNg && !!tube.manual_verdict;
+  const size = big ? "h-tap min-w-tap px-3" : "h-14 min-w-[3.5rem] px-2";
+  // 불량 = 빨강 채움(눌러야 할 것). 재확인을 마친 불량 = 흰 바탕 + 빨강 테두리(끝난 것).
+  const tone = !isNg
+    ? "border-gray-300 bg-white text-gray-500"
+    : reviewed
+      ? "border-ng bg-white text-ng-fg"
+      : "border-ng bg-ng text-white";
   return (
     <li>
       <button
@@ -170,17 +230,21 @@ function TubeTile({
         data-testid="batch-tube"
         data-verdict={tube.final_verdict}
         data-tube-index={index}
-        aria-label={`${index + 1}번 튜브 ${isNg ? "불량" : "양품"}`}
-        className={`flex h-11 min-w-[2.75rem] items-center justify-center rounded-lg border-2 px-2 text-hmi-body font-black tabular-nums ${
-          isNg
-            ? "border-white bg-white text-ng-fg"
-            : "border-gray-300 bg-white text-gray-500"
-        } ${clickable ? "active:scale-95" : "cursor-default"}`}
+        data-reviewed={reviewed ? "yes" : "no"}
+        aria-label={`${index + 1}번 튜브 ${isNg ? "불량" : "양품"}${
+          reviewed ? ` · 재확인 ${tube.manual_verdict === Verdict.OK ? "양품" : "불량"}` : ""
+        }`}
+        className={`flex items-center justify-center gap-1 rounded-xl border-4 text-hmi-body font-black tabular-nums ${size} ${tone} ${
+          clickable ? "active:scale-95" : "cursor-default"
+        }`}
       >
-        <span aria-hidden className="mr-1 text-hmi-cap">
-          {isNg ? "✕" : "✓"}
-        </span>
+        <span className="text-hmi-sub">{isNg ? <CrossIcon /> : <CheckIcon />}</span>
         {index + 1}
+        {reviewed && (
+          <span className="ml-1 rounded bg-gray-800 px-1.5 text-hmi-cap font-bold text-white">
+            확인
+          </span>
+        )}
       </button>
     </li>
   );

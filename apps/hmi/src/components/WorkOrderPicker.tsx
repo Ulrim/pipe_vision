@@ -23,6 +23,7 @@ import {
 } from "@/api/client";
 import { completeWorkOrder, fetchOpenWorkOrders, type MesWorkOrder } from "@/api/mes";
 import { MES_WORK_ORDERS_KEY, progressText } from "@/hooks/useWorkOrder";
+import { WarnIcon } from "./Icons";
 
 export interface WorkOrderPickerProps {
   /** 지금 검사기에 걸린 오더(없으면 null). */
@@ -67,7 +68,8 @@ const message = (e: unknown, fallback: string) =>
 const BTN =
   "min-h-[96px] rounded-2xl border-4 px-8 text-hmi-body font-black active:scale-95 disabled:opacity-60";
 const BTN_PLAIN = `${BTN} border-gray-400 bg-white text-gray-800`;
-const BTN_BIG = "min-h-[112px] rounded-2xl border-4 text-hmi-lg font-black active:scale-95 disabled:opacity-60";
+const BTN_BIG =
+  "min-h-[clamp(4rem,10.4vh,7rem)] rounded-2xl border-4 text-hmi-num font-black active:scale-95 disabled:opacity-60";
 
 export function WorkOrderPicker({
   active,
@@ -181,7 +183,7 @@ export function WorkOrderPicker({
     >
       <header className="flex flex-none items-center justify-between gap-4 pb-3">
         <div className="flex min-w-0 items-baseline gap-4">
-          <h1 className="text-hmi-xl font-black text-gray-900">작업지시</h1>
+          <h1 className="whitespace-nowrap text-hmi-num font-black text-gray-900">작업지시</h1>
           <span className="truncate text-hmi-body font-bold text-gray-600" data-testid="wo-current">
             {activeWo
               ? `검사 중: ${activeWo} · LOT ${current?.lot ?? "—"}`
@@ -190,7 +192,7 @@ export function WorkOrderPicker({
         </div>
         <button
           type="button"
-          className="min-h-[96px] flex-none rounded-2xl border-4 border-gray-400 px-10 text-hmi-lg font-black text-gray-700 active:scale-95"
+          className="min-h-tap flex-none rounded-2xl border-4 border-gray-400 px-10 text-hmi-body font-black text-gray-700 active:scale-95"
           onClick={onClose}
           data-testid="work-order-close"
         >
@@ -218,9 +220,10 @@ export function WorkOrderPicker({
             >
               <div className="min-w-0">
                 <p className="text-hmi-num font-black text-ng-fg">
-                  ⚠ {message(list.error, "MES 서버에 연결할 수 없습니다")}
+                  <WarnIcon className="mr-2" />
+                  {message(list.error, "MES 서버에 연결할 수 없습니다")}
                 </p>
-                <p className="text-hmi-cap font-semibold text-ng-fg">
+                <p className="text-hmi-sub font-bold text-ng-fg">
                   검사는 계속됩니다 — 작업지시 목록만 받지 못했습니다.
                   {rows.length > 0 && " 아래는 마지막으로 받은 목록입니다."}
                 </p>
@@ -320,10 +323,11 @@ export function WorkOrderPicker({
         >
           <button
             type="button"
-            disabled={busy}
+            // 기준정보에 없는 품목은 다시 눌러도 같은 답이다 — 등록될 때까지 막는다.
+            disabled={busy || missingItem === step.wo.item_code}
             onClick={() => void apply(step.wo)}
             data-testid="wo-apply"
-            className={`${BTN_BIG} flex-1 border-ok bg-ok text-white`}
+            className={`${BTN_BIG} flex-1 border-gray-900 bg-gray-900 text-white disabled:border-gray-300 disabled:bg-gray-200 disabled:text-gray-400 disabled:opacity-100`}
           >
             {busy ? "적용 중…" : "적용"}
           </button>
@@ -443,29 +447,31 @@ function Confirm({
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid={testid}>
       <div className="flex min-h-0 flex-1 flex-col justify-center gap-4 overflow-y-auto rounded-2xl border-4 border-gray-900 bg-gray-50 p-8">
-        <h2 className="text-hmi-xl font-black text-gray-900">{title}</h2>
+        <h2 className="text-hmi-big font-black text-gray-900">{title}</h2>
         {lines.map((l) => (
-          <p key={l} className="text-hmi-lg font-black tabular-nums text-gray-900">
+          <p key={l} className="text-hmi-num font-black tabular-nums text-gray-900">
             {l}
           </p>
         ))}
         {hint && <p className="text-hmi-body font-bold text-gray-600">{hint}</p>}
         {bigError && (
           <p
-            className="rounded-2xl border-4 border-ng bg-ng-bg p-5 text-hmi-lg font-black text-ng-fg"
+            className="rounded-2xl border-4 border-ng bg-ng-bg p-5 text-hmi-body font-black text-ng-fg"
             role="alert"
             data-testid="wo-item-missing"
           >
-            ⚠ {bigError}
+            <WarnIcon className="mr-2" />
+            {bigError}
           </p>
         )}
         {error && (
           <p
-            className="rounded-2xl border-4 border-ng bg-ng-bg p-4 text-hmi-num font-black text-ng-fg"
+            className="rounded-2xl border-4 border-ng bg-ng-bg p-4 text-hmi-body font-black text-ng-fg"
             role="alert"
             data-testid="wo-error"
           >
-            ⚠ {error}
+            <WarnIcon className="mr-2" />
+            {error}
           </p>
         )}
       </div>
@@ -493,7 +499,7 @@ function WorkOrderRow({
     cls: "border-gray-400 bg-gray-50 text-gray-700",
   };
   const statusBadge = (
-    <span className={`flex-none rounded-lg border-2 px-3 py-1 text-hmi-cap font-black ${badge.cls}`}>
+    <span className={`flex-none whitespace-nowrap rounded-lg border-2 px-3 py-1 text-hmi-sub font-black ${badge.cls}`}>
       {badge.mark} {badge.label}
     </span>
   );

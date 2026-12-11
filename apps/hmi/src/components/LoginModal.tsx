@@ -46,40 +46,43 @@ export function LoginModal({ onSuccess }: LoginModalProps) {
     >
       <form
         onSubmit={submit}
-        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+        className="w-full max-w-2xl rounded-3xl bg-white p-6 shadow-2xl"
       >
-        <h2 className="text-hmi-lg font-black">작업자 로그인</h2>
-        <p className="mt-1 text-base text-gray-600">
-          재확인 입력에는 로그인이 필요합니다.
+        <h2 className="text-hmi-num font-black">다시 로그인</h2>
+        <p className="mt-1 text-hmi-sub font-bold text-gray-600">
+          로그인이 만료되었습니다. 로그인하면 재확인이 이어서 저장됩니다.
         </p>
 
-        <label className="mt-5 block text-hmi font-bold text-gray-700">
+        <label className="mt-5 block text-hmi-sub font-bold text-gray-700">
           아이디
           <input
             type="text"
             autoComplete="username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            className="mt-2 w-full rounded-xl border-2 border-gray-300 px-4 py-3 text-hmi"
+            className="mt-2 min-h-touch w-full rounded-xl border-4 border-gray-400 px-4 text-hmi-body font-bold"
             data-testid="login-username"
           />
         </label>
 
-        <label className="mt-4 block text-hmi font-bold text-gray-700">
+        <label className="mt-4 block text-hmi-sub font-bold text-gray-700">
           비밀번호
           <input
             type="password"
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="mt-2 w-full rounded-xl border-2 border-gray-300 px-4 py-3 text-hmi"
+            className="mt-2 min-h-touch w-full rounded-xl border-4 border-gray-400 px-4 text-hmi-body font-bold"
             data-testid="login-password"
           />
         </label>
 
         {mutation.isError && (
-          <p className="mt-3 font-semibold text-ng-fg" role="alert">
-            로그인 실패:{" "}
+          <p
+            className="mt-3 rounded-xl border-2 border-ng bg-ng-bg px-3 py-2 text-hmi-sub font-black text-ng-fg"
+            role="alert"
+          >
+            로그인하지 못했습니다 —{" "}
             {(mutation.error as ApiError)?.message ?? "알 수 없는 오류"}
           </p>
         )}
@@ -88,7 +91,7 @@ export function LoginModal({ onSuccess }: LoginModalProps) {
           <button
             type="button"
             onClick={closeLoginPrompt}
-            className="rounded-xl border-2 border-gray-300 px-6 py-3 text-hmi font-bold text-gray-700 active:scale-95"
+            className="min-h-touch rounded-xl border-4 border-gray-400 px-10 text-hmi-body font-black text-gray-700 active:scale-95"
             data-testid="login-cancel"
           >
             취소
@@ -96,7 +99,7 @@ export function LoginModal({ onSuccess }: LoginModalProps) {
           <button
             type="submit"
             disabled={!username || !password || mutation.isPending}
-            className="rounded-xl bg-blue-600 px-8 py-3 text-hmi font-bold text-white disabled:opacity-40 active:scale-95"
+            className="min-h-touch rounded-xl border-4 border-gray-900 bg-gray-900 px-12 text-hmi-body font-black text-white active:scale-95 disabled:border-gray-300 disabled:bg-gray-200 disabled:text-gray-400"
             data-testid="login-submit"
           >
             {mutation.isPending ? "로그인 중…" : "로그인"}

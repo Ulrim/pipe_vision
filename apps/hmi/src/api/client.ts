@@ -24,6 +24,33 @@ export class ApiError extends Error {
   }
 }
 
+/** 서버에 닿지 못했을 때(꺼짐·망 끊김) 화면에 그대로 띄우는 문구. */
+export const SERVER_UNREACHABLE = "검사 서버에 연결할 수 없습니다 — 잠시 뒤 다시 시도하세요";
+
+/**
+ * 오류 응답 → 화면 문구.
+ *
+ * FastAPI 의 detail 은 HTTPException 이면 문자열, 입력 검증(422)이면 [{loc, msg}] 배열이다.
+ * 배열을 그대로 문자열로 만들면 "[object Object]" 가 되고, 본문이 없으면 영어 상태 문구
+ * ("Internal Server Error")가 화면에 나온다. 둘 다 작업자가 읽을 수 없으므로 한국어로 바꾼다.
+ */
+export function errorText(status: number, body: unknown): string {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((d) => (d as { msg?: unknown })?.msg)
+      .filter((m): m is string => typeof m === "string" && m.length > 0);
+    if (msgs.length) return `입력값을 확인하세요 — ${msgs.join("; ")}`;
+  }
+  if (status === 401) return "로그인이 만료되었습니다 — 다시 로그인하세요";
+  if (status === 403) return "권한이 없습니다 — 관리자에게 문의하세요";
+  if (status === 404) return "대상을 찾을 수 없습니다";
+  if (status === 422) return "입력값을 확인하세요";
+  if (status >= 500) return `검사 서버 오류입니다(${status}) — 잠시 뒤 다시 시도하세요`;
+  return `요청을 처리하지 못했습니다(${status})`;
+}
+
 interface RequestOptions {
   /** true 면 현재 토큰을 Authorization: Bearer 로 첨부(쓰기/보호 엔드포인트). */
   auth?: boolean;
@@ -42,16 +69,22 @@ async function request<T>(
     const token = getAuthToken();
     if (token) headers.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  } catch {
+    // 서버가 꺼졌거나 망이 끊겼다. 브라우저의 원문("Failed to fetch")을 그대로 띄우면
+    // 작업자는 무슨 일인지 알 수 없다(로그인·재확인·오더 설정 화면에 그대로 보였다).
+    throw new ApiError(0, SERVER_UNREACHABLE);
+  }
   if (!res.ok) {
-    let detail = res.statusText;
+    let body: unknown = null;
     try {
-      const body = await res.json();
-      detail = (body?.detail as string) ?? detail;
+      body = await res.json();
     } catch {
       /* non-json error body */
     }
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, errorText(res.status, body));
   }
   return (await res.json()) as T;
 }

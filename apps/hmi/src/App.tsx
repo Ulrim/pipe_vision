@@ -13,9 +13,13 @@
  * **장갑 낀 손과 힐끗 보는 사용 방식** 때문이기 때문이다. 늘어난 높이는 본문
  * (판정·이미지)이 가져간다.
  *
- *   [상단바 ~52px]  품목·LOT / 검출 / 상태 / 시각
+ *   [상단바 ~100px]  모드·품목·LOT / 검출 / 상태 / 시각 / 메뉴
+ *   [조작줄 ~92px ]  카메라 보기 | 작업지시 | 오더 설정
  *   [본문  flex-1 ]  판정(초대형) | 판정 이미지     ← 남는 높이를 전부 차지
- *   [하단바 ~56px]  누적 카운터 + 최근 결과 타일
+ *   [하단바 ~100px]  검사·불량 카운터 + 최근 결과 타일
+ *
+ * (px 는 15.6" FHD 기준 — 늘 떠 있는 버튼을 장갑 하한 84px 로 맞춘 2026-12-11 값.
+ *  높이가 낮은 화면에서는 `tap` 토큰이 비례해 줄어 본문을 지킨다.)
  *
  * 어떤 요소도 본문을 밀어내지 못하며(알람은 오버레이), 화면이 커지면 본문이
  * 늘어날 뿐 구조는 같다 — 파이 LCD 와 사무실 PC 가 같은 화면을 본다.
@@ -42,6 +46,10 @@ import { ImageZoom } from "@/components/ImageZoom";
 import { OrderSetup } from "@/components/OrderSetup";
 import { LiveView } from "@/components/LiveView";
 import { WorkOrderPicker } from "@/components/WorkOrderPicker";
+import { LinkBanner } from "@/components/LinkBanner";
+import { CameraIcon } from "@/components/Icons";
+import { useLiveHealth } from "@/hooks/useLiveHealth";
+import { ITEM_MASTER_KEY } from "@/hooks/useItemMaster";
 import {
   ACTIVE_ORDER_KEY,
   MES_WORK_ORDERS_KEY,
@@ -84,41 +92,51 @@ function AppShell() {
     void queryClient.invalidateQueries({ queryKey: [MES_WORK_ORDERS_KEY] });
   };
   // 공차 밴드를 그리려면 기준정보가 필요하다(검사결과에는 공차가 없다).
-  const item = useItemMaster(latest?.item_code);
+  // 품목은 마지막 결과 → 하트비트 → 걸린 오더 순으로 찾는다. 종전에는 결과만 봐서
+  // **첫 제품이 지나가기 전에는 [오더 설정]이 잠겨** 길이·모드를 미리 맞출 수 없었다.
+  const itemCode = latest?.item_code ?? status?.item_code ?? activeOrder?.item_code ?? null;
+  const item = useItemMaster(itemCode);
+  // 새 결과가 들어올 길이 막혔는가(연결 끊김·검사기 응답 없음·카메라 오류).
+  const health = useLiveHealth();
+
+  /** 조작줄 버튼 공통 모양 — 장갑 손가락 크기(FHD 84px), 낮은 화면은 비례 축소. */
+  const BAR_BTN =
+    "min-h-tap rounded-2xl border-4 border-gray-400 bg-white px-6 text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40";
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-gray-100">
       <HmiHeader />
 
-      {/* 오더 교체 진입 — 상단바 아래 고정. 길이·공차가 주문마다 바뀐다. */}
-      <div className="flex flex-none justify-end gap-2 px-2 pt-2">
+      {/* 조작줄 — 상단바 아래 고정. 카메라 보기 / 작업지시 / 오더 설정. */}
+      <div className="flex flex-none gap-2 px-2 pt-2">
         <button
           type="button"
           onClick={() => setLiveOpen(true)}
           disabled={!liveCam}
           data-testid="open-live-view"
-          className="min-h-[72px] flex-none whitespace-nowrap rounded-2xl border-4 border-gray-400 bg-white px-8 text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40"
+          className={`${BAR_BTN} flex flex-none items-center gap-3 whitespace-nowrap`}
         >
+          <CameraIcon />
           카메라 보기
         </button>
         <button
           type="button"
           onClick={() => setWoOpen(true)}
           data-testid="open-work-order"
-          className="flex min-h-[72px] min-w-0 flex-1 flex-col items-start justify-center rounded-2xl border-4 border-gray-400 bg-white px-8 text-left text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40"
+          className={`${BAR_BTN} flex min-w-0 flex-1 flex-col items-start justify-center text-left`}
         >
           {/* 두 줄: 번호·LOT / 진척. 한 줄에 다 넣으면 옆 버튼이 눌려 줄바꿈되고 진척이 잘렸다(1920px 실측). */}
           <span className="w-full truncate leading-tight">
             작업지시
-            <span className="ml-3 font-bold text-gray-500" data-testid="work-order-current">
+            <span className="ml-3 font-bold text-gray-600" data-testid="work-order-current">
               {activeOrder?.work_order
                 ? `${activeOrder.work_order} · LOT ${activeOrder.lot ?? "—"}`
-                : "선택 안 됨"}
+                : "선택 안 됨 — 눌러서 고르기"}
             </span>
           </span>
           {activeOrder?.work_order && woProgress && (
             <span
-              className="w-full truncate text-hmi-cap font-bold tabular-nums leading-tight text-gray-600"
+              className="w-full truncate text-hmi-sub font-bold tabular-nums leading-tight text-gray-600"
               data-testid="work-order-progress"
             >
               양품 {progressText(woProgress)}
@@ -130,21 +148,31 @@ function AppShell() {
           onClick={() => setSetupOpen(true)}
           disabled={!item}
           data-testid="open-order-setup"
-          className="min-h-[72px] flex-none whitespace-nowrap rounded-2xl border-4 border-gray-400 bg-white px-8 text-hmi-body font-black text-gray-800 active:scale-95 disabled:opacity-40"
+          className={`${BAR_BTN} flex-none whitespace-nowrap`}
         >
           오더 설정
           {item && (
-            <span className="ml-3 font-bold text-gray-500">
-              {item.ref_length_mm}mm ±{item.tol_plus_mm}/{item.tol_minus_mm}
+            <span className="ml-3 font-bold tabular-nums text-gray-600">
+              {item.ref_length_mm}mm +{item.tol_plus_mm}/−{item.tol_minus_mm}
             </span>
           )}
         </button>
       </div>
 
+      {/* 연결·검사기 이상 — 본문 위에 띠로. 평소에는 아무것도 렌더하지 않는다. */}
+      <div className="flex-none px-2 pt-2 empty:hidden">
+        <LinkBanner />
+      </div>
+
       <main className="flex min-h-0 flex-1 flex-col p-2">
         {/* 최신 그룹이 다중 튜브 배치면 배치 화면, 아니면 단일(하위호환). */}
         {latestBatch?.isBatch ? (
-          <BatchCard batch={latestBatch} onReview={setReviewing} />
+          <BatchCard
+            batch={latestBatch}
+            onReview={setReviewing}
+            onZoomImage={setZoomed}
+            frozen={health.frozen}
+          />
         ) : (
           <InspectionCard
             result={latest}
@@ -154,11 +182,7 @@ function AppShell() {
             tolMinusMm={item?.tol_minus_mm}
             item={item}
             stage={status?.stage ?? null}
-            count={
-              status
-                ? { detected: status.detected, expected: status.expected }
-                : null
-            }
+            frozen={health.frozen}
           />
         )}
       </main>
@@ -169,7 +193,7 @@ function AppShell() {
           그만큼 줄 뿐 스크롤은 생기지 않는다. 평소에는 아무것도 렌더하지
           않으므로 화면을 차지하지도 않는다. */}
       <div className="flex-none px-2 pb-2 empty:hidden">
-        <AlarmBanner />
+        <AlarmBanner onReview={setReviewing} />
       </div>
 
       <RecentFeed batches={batches} onSelect={setReviewing} />
@@ -197,6 +221,12 @@ function AppShell() {
         <OrderSetup
           item={item}
           onClose={() => setSetupOpen(false)}
+          // 저장한 값을 바로 화면에 반영한다. 종전에는 기준정보를 5분간 캐시만 해서,
+          // 공차를 바꾸고 다시 열면 **옛 값**이 보였고(저장이 안 된 줄 안다) 공차 밴드와
+          // NG 사유의 "(허용 …)" 도 5분 동안 옛 공차로 그려졌다(2026-12-11 실측).
+          onSaved={(next) =>
+            queryClient.setQueryData([ITEM_MASTER_KEY, next.item_code], next)
+          }
           currentStage={status?.stage ?? null}
           camId={CAM_ID}
         />

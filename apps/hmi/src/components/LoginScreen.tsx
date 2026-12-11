@@ -22,26 +22,32 @@ export function LoginScreen() {
   // 자동 로그인 시도 중에는 폼 대신 대기 표시(깜빡임 방지).
   const [tryingKiosk, setTryingKiosk] = useState(true);
   const tried = useRef(false);
+  // 화면이 아직 떠 있는가. 요청마다 따로 두지 않고 **컴포넌트 하나에 하나**만 둔다.
+  // 요청별 플래그(effect 안의 let alive)로 하면 React StrictMode(개발 서버)가 effect 를
+  // 한 번 정리했다가 다시 돌릴 때 첫 요청의 플래그만 꺼지고, 두 번째 실행은 tried 때문에
+  // 요청을 다시 보내지 않아 "검사 화면을 준비하는 중…" 에서 영영 멈췄다(2026-12-11 실측).
+  const mounted = useRef(true);
 
   useEffect(() => {
-    if (tried.current) return;
-    tried.current = true;
-    let alive = true;
-    kioskLogin()
-      .then((tok) => {
-        // 200 이어도 토큰이 없으면 로그인으로 치지 않는다(프록시/게이트웨이가
-        // 빈 본문을 200 으로 돌려주는 경우 대비 — 세션이 깨진 채 통과하면
-        // 이후 모든 요청이 401 로 실패한다).
-        if (alive && tok?.access_token) setSession(tok);
-      })
-      .catch(() => {
-        // 파이 화면이 아니거나 기능이 꺼져 있다 → 평소대로 로그인 폼.
-      })
-      .finally(() => {
-        if (alive) setTryingKiosk(false);
-      });
+    mounted.current = true;
+    if (!tried.current) {
+      tried.current = true;
+      kioskLogin()
+        .then((tok) => {
+          // 200 이어도 토큰이 없으면 로그인으로 치지 않는다(프록시/게이트웨이가
+          // 빈 본문을 200 으로 돌려주는 경우 대비 — 세션이 깨진 채 통과하면
+          // 이후 모든 요청이 401 로 실패한다).
+          if (mounted.current && tok?.access_token) setSession(tok);
+        })
+        .catch(() => {
+          // 파이 화면이 아니거나 기능이 꺼져 있다 → 평소대로 로그인 폼.
+        })
+        .finally(() => {
+          if (mounted.current) setTryingKiosk(false);
+        });
+    }
     return () => {
-      alive = false;
+      mounted.current = false;
     };
   }, [setSession]);
 
@@ -76,44 +82,48 @@ export function LoginScreen() {
     >
       <form
         onSubmit={submit}
-        className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl"
+        className="w-full max-w-3xl rounded-3xl bg-white p-6 shadow-xl"
         aria-label="작업자 로그인"
       >
         <h1 className="text-hmi-num font-black text-gray-900">AIVIS 검사</h1>
-        <p className="mt-1 text-hmi-cap text-gray-500">
-          사용하려면 로그인하세요.
+        <p className="mt-1 text-hmi-sub font-bold text-gray-600">
+          검사 화면을 쓰려면 로그인하세요.
         </p>
 
         {/* 아이디·비밀번호를 가로로 나란히 — 480px 세로 공간을 아낀다. */}
         <div className="mt-3 grid grid-cols-2 gap-3">
-          <label className="block text-hmi-cap font-bold text-gray-700">
+          <label className="block text-hmi-sub font-bold text-gray-700">
             아이디
             <input
               type="text"
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="mt-1 w-full rounded-xl border-2 border-gray-300 px-3 py-2 text-hmi-body"
+              className="mt-1 min-h-tap w-full rounded-xl border-4 border-gray-400 px-4 text-hmi-body font-bold"
               data-testid="login-username"
               autoFocus
             />
           </label>
-          <label className="block text-hmi-cap font-bold text-gray-700">
+          <label className="block text-hmi-sub font-bold text-gray-700">
             비밀번호
             <input
               type="password"
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-xl border-2 border-gray-300 px-3 py-2 text-hmi-body"
+              className="mt-1 min-h-tap w-full rounded-xl border-4 border-gray-400 px-4 text-hmi-body font-bold"
               data-testid="login-password"
             />
           </label>
         </div>
 
         {mutation.isError && (
-          <p className="mt-2 text-hmi-cap font-bold text-ng-fg" role="alert">
-            로그인 실패:{" "}
+          <p
+            className="mt-3 rounded-xl border-2 border-ng bg-ng-bg px-3 py-2 text-hmi-sub font-black text-ng-fg"
+            role="alert"
+            data-testid="login-error"
+          >
+            로그인하지 못했습니다 —{" "}
             {(mutation.error as ApiError)?.message ?? "알 수 없는 오류"}
           </p>
         )}
@@ -121,7 +131,7 @@ export function LoginScreen() {
         <button
           type="submit"
           disabled={!username || !password || mutation.isPending}
-          className="mt-4 min-h-touch w-full rounded-xl bg-blue-600 text-hmi-num font-black text-white disabled:opacity-40 active:scale-95"
+          className="mt-4 min-h-tap w-full rounded-xl border-4 border-gray-900 bg-gray-900 text-hmi-num font-black text-white active:scale-95 disabled:border-gray-300 disabled:bg-gray-200 disabled:text-gray-400"
           data-testid="login-submit"
         >
           {mutation.isPending ? "로그인 중…" : "로그인"}

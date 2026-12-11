@@ -36,7 +36,8 @@ describe("BatchCard (다중 튜브 배치 카드)", () => {
     expect(screen.getAllByTestId("batch-tube")).toHaveLength(4);
     // 재설계: 별도 NG 요약 배너 대신 **초대형 판정**에 NG 개수를 싣고,
     // 총계는 그 아래 한 줄로 둔다(480px 화면에서 배너까지 넣을 자리가 없다).
-    expect(screen.getByTestId("batch-verdict-text")).toHaveTextContent("NG 2");
+    // 단일 카드의 "불량" 과 같은 말을 쓴다("NG 2" 가 아니라 "불량 2개").
+    expect(screen.getByTestId("batch-verdict-text")).toHaveTextContent("불량 2개");
     expect(screen.getByTestId("batch-card")).toHaveTextContent("총 4개 검사");
   });
 
@@ -111,8 +112,67 @@ describe("BatchCard — 다발 동시 절단(수십 개) 규모", () => {
     render(<BatchCard batch={batch} />);
 
     const grid = screen.getByTestId("batch-tube-grid");
-    // 타일 24개 + "+16" 안내 1개.
-    expect(screen.getByTestId("batch-tube-more")).toHaveTextContent("+16");
+    // 타일 24개 + "외 16개" 안내 1개.
+    expect(screen.getByTestId("batch-tube-more")).toHaveTextContent("외 16개");
     expect(grid.querySelectorAll("li").length).toBe(25);
+  });
+});
+
+describe("BatchCard — 2026-12-11 화면 다듬기", () => {
+  beforeEach(() => stubImageFetch());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("불량이 있어도 패널을 포화 빨강으로 칠하지 않는다 — 불량 번호 타일만 빨강", () => {
+    const batch = groupFeed(makeBatch(4, { ngIdx: [1] }))[0];
+    render(<BatchCard batch={batch} onReview={() => {}} />);
+    const panel = screen.getByTestId("batch-verdict-text").closest("div.border-4");
+    expect(panel?.className).toContain("bg-ng-bg");
+    expect(panel?.className).not.toMatch(/(^|\s)bg-ng(\s|$)/);
+    const tiles = screen.getAllByTestId("batch-tube");
+    expect(tiles[1].className).toMatch(/(^|\s)bg-ng(\s|$)/);
+    expect(tiles[0].className).not.toMatch(/(^|\s)bg-ng(\s|$)/);
+  });
+
+  it("번호 타일은 장갑 터치 크기(tap 토큰), 30개를 넘으면 작은 타일", () => {
+    const few = groupFeed(makeBatch(20, { ngIdx: [2] }))[0];
+    const { unmount } = render(<BatchCard batch={few} />);
+    expect(screen.getByTestId("batch-tube-grid")).toHaveAttribute("data-size", "big");
+    expect(screen.getAllByTestId("batch-tube")[0].className).toContain("h-tap");
+    unmount();
+    const many = groupFeed(makeBatch(40, { ngIdx: [2] }))[0];
+    render(<BatchCard batch={many} />);
+    expect(screen.getByTestId("batch-tube-grid")).toHaveAttribute("data-size", "small");
+  });
+
+  it("안내 문구는 색에 기대지 않는다('빨간 번호' 가 아니라 ✕ 표시)", () => {
+    const batch = groupFeed(makeBatch(3, { ngIdx: [2] }))[0];
+    render(<BatchCard batch={batch} onReview={() => {}} />);
+    const hint = screen.getByTestId("batch-review-hint");
+    expect(hint).toHaveTextContent("번호를 누르면 재확인을 입력합니다");
+    expect(hint).not.toHaveTextContent("빨간");
+    expect(hint.querySelector('[data-icon="cross"]')).not.toBeNull();
+  });
+
+  it("재확인을 마친 불량 번호는 표시가 남는다", () => {
+    const tubes = makeBatch(3, { ngIdx: [1, 2] });
+    tubes[1] = { ...tubes[1], manual_verdict: "OK" as never };
+    const batch = groupFeed(tubes)[0];
+    render(<BatchCard batch={batch} onReview={() => {}} />);
+    const tiles = screen.getAllByTestId("batch-tube");
+    expect(tiles[1]).toHaveAttribute("data-reviewed", "yes");
+    expect(tiles[1]).toHaveTextContent("확인");
+    expect(tiles[2]).toHaveAttribute("data-reviewed", "no");
+    expect(screen.getByTestId("batch-review-hint")).toHaveTextContent("재확인 1/2 완료");
+  });
+
+  it("다발 사진도 눌러서 크게 볼 수 있다", () => {
+    const batch = groupFeed(makeBatch(3, { ngIdx: [] }))[0];
+    const onZoom = vi.fn();
+    render(<BatchCard batch={batch} onZoomImage={onZoom} />);
+    fireEvent.click(screen.getByTestId("zoom-image"));
+    expect(onZoom).toHaveBeenCalledTimes(1);
+    expect(onZoom.mock.calls[0][0].id).toBe(batch.representativeId);
   });
 });
