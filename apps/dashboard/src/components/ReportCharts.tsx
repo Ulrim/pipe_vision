@@ -35,7 +35,7 @@ export const PPM_TARGET = 600;
 
 function Empty({ label }: { label: string }): JSX.Element {
   return (
-    <div className="flex h-[240px] items-center justify-center text-sm text-slate-400">
+    <div className="flex h-[240px] items-center justify-center text-sm text-slate-500">
       {label}
     </div>
   );
@@ -43,8 +43,8 @@ function Empty({ label }: { label: string }): JSX.Element {
 
 /** 일자별 공정불량률(ppm) 추세 + 목표선(600ppm). */
 export function DailyPpmTrend({ data }: { data: ReportDaily[] }): JSX.Element {
-  if (data.length === 0) return <Empty label="해당 기간 검사 데이터 없음" />;
-  const rows = data.map((d) => ({ ...d, day: d.date.slice(8) }));
+  if (data.length === 0) return <Empty label="이 달에는 검사 기록이 없습니다." />;
+  const rows = data.map((d) => ({ ...d, day: `${Number(d.date.slice(8))}일` }));
   return (
     <div data-testid="daily-ppm-trend" style={{ width: "100%", height: 240 }}>
       <ResponsiveContainer>
@@ -61,10 +61,14 @@ export function DailyPpmTrend({ data }: { data: ReportDaily[] }): JSX.Element {
             tick={{ fontSize: 11, fill: AXIS_INK }}
             stroke={GRID_INK}
             width={56}
+            tickFormatter={(v: number) => v.toLocaleString()}
           />
           <Tooltip
-            formatter={(v: number) => [`${Math.round(v).toLocaleString()} ppm`, "공정불량률"]}
-            labelFormatter={(d) => `${d}일`}
+            formatter={(v: number, _n, item) => {
+              const p = (item as { payload?: ReportDaily }).payload;
+              const tail = p ? ` (검사 ${p.inspected.toLocaleString()}건 중 불량 ${p.defects.toLocaleString()}건)` : "";
+              return [`${Math.round(v).toLocaleString()} ppm${tail}`, "공정불량률"];
+            }}
           />
           <ReferenceLine
             y={PPM_TARGET}
@@ -77,12 +81,14 @@ export function DailyPpmTrend({ data }: { data: ReportDaily[] }): JSX.Element {
               fill: AXIS_INK,
             }}
           />
+          {/* 직선 + 점: 날과 날 사이를 곡선으로 이으면 검사가 없던 구간에 값이 있는 것처럼
+              보이고(0 아래로 휘기도 했다), 점이 없으면 어느 날의 값인지 알 수 없다. */}
           <Line
-            type="monotone"
+            type="linear"
             dataKey="ppm"
             stroke={SERIES_1}
             strokeWidth={2}
-            dot={false}
+            dot={{ r: 2.5, fill: SERIES_1, strokeWidth: 0 }}
             activeDot={{ r: 4 }}
             isAnimationActive={false}
           />
@@ -94,7 +100,7 @@ export function DailyPpmTrend({ data }: { data: ReportDaily[] }): JSX.Element {
 
 /** 불량유형별 건수 막대(단일 색 + 직접 값 라벨). */
 export function DefectBar({ data }: { data: ReportDefect[] }): JSX.Element {
-  if (data.length === 0) return <Empty label="불량 데이터 없음" />;
+  if (data.length === 0) return <Empty label="이 달에는 불량이 없습니다." />;
   return (
     <div data-testid="defect-bar" style={{ width: "100%", height: 240 }}>
       <ResponsiveContainer>
@@ -105,9 +111,10 @@ export function DefectBar({ data }: { data: ReportDefect[] }): JSX.Element {
             tick={{ fontSize: 11, fill: AXIS_INK }}
             stroke={GRID_INK}
           />
-          <YAxis tick={{ fontSize: 11, fill: AXIS_INK }} stroke={GRID_INK} width={44} />
+          {/* 건수 축에 0.5·1.5 같은 눈금이 찍혔다 — 정수만. */}
+          <YAxis tick={{ fontSize: 11, fill: AXIS_INK }} stroke={GRID_INK} width={44} allowDecimals={false} />
           <Tooltip formatter={(v: number) => [`${v}건`, "건수"]} />
-          <Bar dataKey="count" fill={SERIES_1} radius={[4, 4, 0, 0]} isAnimationActive={false}>
+          <Bar dataKey="count" fill={SERIES_1} radius={[4, 4, 0, 0]} isAnimationActive={false} maxBarSize={72}>
             <LabelList
               dataKey="count"
               position="top"

@@ -70,3 +70,9 @@ export function trendFromServer(res: InspectionStatsResponse | undefined): Month
     defectRatePct: m.defect_rate_pct,
   }));
 }
+
+/** "2026-11" → "26년 11월"(축 글자). 모르는 꼴은 그대로. */
+export function monthLabel(m: string): string {
+  const hit = /^(\d{4})-(\d{2})$/.exec(m);
+  return hit ? `${hit[1].slice(2)}년 ${Number(hit[2])}월` : m;
+}

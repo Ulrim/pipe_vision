@@ -100,7 +100,7 @@ export function MesStockPage(): JSX.Element {
             <span aria-hidden="true">⚠ </span>안전재고 미달 {below}품목
           </span>
         )}
-        {stock.isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        {stock.isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
 
       <section className="card">
@@ -134,14 +134,14 @@ export function MesStockPage(): JSX.Element {
                       <span className="whitespace-nowrap font-medium">{r.item_code}</span>
                     </Td>
                     <Td>
-                      {r.name ?? <span className="text-slate-400">기준정보에 없는 품목</span>}
+                      {r.name ?? <span className="text-slate-500">기준정보에 없는 품목</span>}
                     </Td>
                     <Td>{itemTypeLabel(r.item_type)}</Td>
                     <Td right>
                       <span className={r.on_hand < 0 ? "font-semibold text-ng-fg" : ""}>
                         {r.on_hand < 0 ? fmtSignedQty(r.on_hand) : fmtQty(r.on_hand)}
                       </span>
-                      {r.unit && <span className="text-xs text-slate-400"> {r.unit}</span>}
+                      {r.unit && <span className="text-xs text-slate-500"> {r.unit}</span>}
                     </Td>
                     <Td right>{fmtQty(r.safety_stock)}</Td>
                     <Td testid={`stock-state-${r.item_code}`}>
@@ -200,7 +200,7 @@ export function MesStockPage(): JSX.Element {
               ))}
             </select>
           </label>
-          <span className="text-xs text-slate-400">최근 {TXN_LIMIT}건</span>
+          <span className="text-xs text-slate-500">최근 {TXN_LIMIT}건</span>
         </div>
         {txns.isError ? (
           <div className="p-4">
@@ -234,7 +234,7 @@ export function MesStockPage(): JSX.Element {
                     </Td>
                     <Td>{t.lot ?? "-"}</Td>
                     <Td>{t.wo_no ?? (t.wo_id !== null ? `#${t.wo_id}` : "-")}</Td>
-                    <Td>{t.note ?? "-"}</Td>
+                    <Td wrap>{t.note ?? "-"}</Td>
                     <Td>{t.created_by ?? "-"}</Td>
                   </tr>
                 ))}
@@ -342,7 +342,7 @@ function StockForm({ kind, items }: { kind: "receipt" | "adjust"; items: ItemOut
         <button type="submit" className="btn-primary" disabled={!valid || m.isPending} data-testid={`${kind}-submit`}>
           {m.isPending ? "기록 중…" : adjust ? "조정 기록" : "입고 등록"}
         </button>
-        <span className="text-xs text-slate-400">
+        <span className="text-xs text-slate-500">
           {adjust
             ? "실사 결과와 맞출 때 씁니다. 현재고를 덮어쓰지 않고 차이만큼 더하거나 뺍니다."
             : "MES 기준정보에 등록된 품목만 입고할 수 있습니다."}

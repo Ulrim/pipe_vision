@@ -184,7 +184,7 @@ export function MonitorPage(): JSX.Element {
         <span className="text-xs text-slate-500" data-testid="monitor-updated">
           갱신: {dataUpdatedAt ? fmtDateTime(new Date(dataUpdatedAt).toISOString()) : "-"} (5초마다 자동 갱신)
         </span>
-        {isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        {isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
 
       {isError && (
@@ -196,7 +196,7 @@ export function MonitorPage(): JSX.Element {
       )}
 
       {isLoading && !data && (
-        <div className="card p-6 text-center text-slate-400" data-testid="monitor-loading">
+        <div className="card p-6 text-center text-slate-500" data-testid="monitor-loading">
           상태를 불러오는 중…
         </div>
       )}
@@ -229,7 +229,7 @@ function MonitorBody({ status }: { status: SystemStatus }): JSX.Element {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatusCard
           testid="svc-worker"
-          title={workers.length > 1 ? `검사 워커 (${workers.length}대)` : "검사 워커"}
+          title={workers.length > 1 ? `검사기 프로그램 (${workers.length}대)` : "검사기 프로그램"}
           label={worker}
           sub={
             svc.worker_last_seen_s === null
@@ -245,7 +245,7 @@ function MonitorBody({ status }: { status: SystemStatus }): JSX.Element {
         />
         <StatusCard
           testid="svc-order"
-          title="활성 오더"
+          title="지금 검사 중인 오더"
           label={
             order
               ? { sev: "ok", symbol: SEV_SYMBOL.ok, text: `${order.item_code} · ${order.lot ?? "LOT 미지정"}` }
@@ -264,6 +264,7 @@ function MonitorBody({ status }: { status: SystemStatus }): JSX.Element {
       {workers.length > 0 && (
         <div className="card p-4" data-testid="station-list">
           <h2 className="mb-3 font-semibold">스테이션 (카메라별)</h2>
+          <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-slate-500">
               <tr>
@@ -301,6 +302,7 @@ function MonitorBody({ status }: { status: SystemStatus }): JSX.Element {
               })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -372,7 +374,7 @@ function MonitorBody({ status }: { status: SystemStatus }): JSX.Element {
           />
           <Stat
             testid="insp-p95"
-            k="p95 처리속도"
+            k="처리속도 (100개 중 95개 이내 · p95)"
             v={fmtMetric(insp.p95_proc_time_ms, "ms")}
             note={procNote(insp.p95_proc_time_ms)}
             alert={isProcOver(insp.p95_proc_time_ms)}
@@ -401,7 +403,7 @@ function MonitorBody({ status }: { status: SystemStatus }): JSX.Element {
       <div className="card p-4">
         <h2 className="mb-3 font-semibold">최근 오류</h2>
         {status.recent_errors.length === 0 ? (
-          <p className="text-sm text-slate-400" data-testid="errors-empty">
+          <p className="text-sm text-slate-500" data-testid="errors-empty">
             최근 오류 없음
           </p>
         ) : (
@@ -412,10 +414,10 @@ function MonitorBody({ status }: { status: SystemStatus }): JSX.Element {
                 className="flex gap-3 border-b border-slate-100 py-1 last:border-0"
                 data-testid={`error-row-${i}`}
               >
-                <span className="shrink-0 tabular-nums text-slate-400">
+                <span className="shrink-0 tabular-nums text-slate-500">
                   {fmtDateTime(e.ts)}
                 </span>
-                <span className="text-ng-fg">{e.message}</span>
+                <span className="min-w-0 break-words text-ng-fg">{e.message}</span>
               </li>
             ))}
           </ul>
@@ -492,7 +494,7 @@ function Stat({
 }): JSX.Element {
   return (
     <div data-testid={testid}>
-      <dt className="text-xs text-slate-400">{k}</dt>
+      <dt className="text-xs text-slate-500">{k}</dt>
       <dd className="text-lg font-semibold tabular-nums">{v}</dd>
       <div className={`text-xs tabular-nums ${alert ? "font-semibold text-ng" : "text-slate-500"}`}>
         {note}

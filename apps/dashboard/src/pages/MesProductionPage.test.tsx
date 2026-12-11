@@ -129,4 +129,24 @@ describe("MesProductionPage", () => {
     expect(await screen.findByTestId("prod-detail-error")).toHaveTextContent("작업지시 없음");
     expect(screen.getByTestId("prod-wo-table")).toBeInTheDocument();
   });
+  it("작업지시 없는 LOT 이 많으면 최근 10건만 먼저 보이고 나머지는 눌러서 편다", async () => {
+    fetchUnassignedLots.mockResolvedValue(
+      Array.from({ length: 13 }, (_, i) => ({
+        lot: `LOT-${String(i + 1).padStart(2, "0")}`,
+        work_order: null,
+        item_code: "HP12",
+        production: production({ inspected_rows: 24, good_qty: 12, defect_total: 0 }),
+      })),
+    );
+    const user = userEvent.setup();
+    renderApp(<MesProductionPage />);
+    expect(await screen.findByTestId("unassigned-LOT-10")).toBeInTheDocument();
+    expect(screen.queryByTestId("unassigned-LOT-11")).toBeNull();
+    expect(screen.getByTestId("unassigned-count")).toHaveTextContent("13건");
+    const toggle = screen.getByTestId("unassigned-toggle");
+    expect(toggle).toHaveTextContent("나머지 3건 더 보기");
+    await user.click(toggle);
+    expect(screen.getByTestId("unassigned-LOT-13")).toBeInTheDocument();
+    expect(toggle).toHaveTextContent("최근 10건만 보기");
+  });
 });

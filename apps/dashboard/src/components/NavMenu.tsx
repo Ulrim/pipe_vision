@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 
 export interface NavItem {
   to: string;
   label: string;
+  /** 메뉴 묶음(검사·품질 / MES / 장비). 묶음이 바뀌는 자리에 제목 줄을 넣는다. */
+  group: "검사·품질" | "MES" | "장비";
 }
 
 /**
@@ -12,23 +14,23 @@ export interface NavItem {
  * MES 가 꺼져 있을 때 "왜 이 화면만 안 되지?" 를 메뉴에서부터 짐작할 수 있게.
  */
 export const NAV: NavItem[] = [
-  { to: "/live", label: "실시간 현황" },
-  { to: "/kpi", label: "KPI" },
-  { to: "/inspections", label: "검사이력" },
-  { to: "/statistics", label: "불량통계" },
-  { to: "/report", label: "월간리포트" },
-  { to: "/labeling", label: "정답 라벨링" },
-  { to: "/master", label: "기준정보" },
-  { to: "/mes/orders", label: "MES 작업지시" },
-  { to: "/mes/production", label: "MES 생산실적" },
-  { to: "/mes/shipping", label: "MES 출하·클레임" },
-  { to: "/mes/link", label: "MES 연계현황" },
-  { to: "/mes/master", label: "MES 기준정보" },
-  { to: "/mes/operations", label: "MES 공정진행" },
-  { to: "/mes/stock", label: "MES 자재·재고" },
-  { to: "/mes/equipment", label: "MES 설비가동" },
-  { to: "/monitor", label: "시스템 모니터링" },
-  { to: "/update", label: "프로그램 업데이트" },
+  { to: "/live", label: "실시간 현황", group: "검사·품질" },
+  { to: "/kpi", label: "KPI", group: "검사·품질" },
+  { to: "/inspections", label: "검사이력", group: "검사·품질" },
+  { to: "/statistics", label: "불량통계", group: "검사·품질" },
+  { to: "/report", label: "월간리포트", group: "검사·품질" },
+  { to: "/labeling", label: "정답 라벨링", group: "검사·품질" },
+  { to: "/master", label: "기준정보", group: "검사·품질" },
+  { to: "/mes/orders", label: "MES 작업지시", group: "MES" },
+  { to: "/mes/production", label: "MES 생산실적", group: "MES" },
+  { to: "/mes/shipping", label: "MES 출하·클레임", group: "MES" },
+  { to: "/mes/link", label: "MES 연계현황", group: "MES" },
+  { to: "/mes/master", label: "MES 기준정보", group: "MES" },
+  { to: "/mes/operations", label: "MES 공정진행", group: "MES" },
+  { to: "/mes/stock", label: "MES 자재·재고", group: "MES" },
+  { to: "/mes/equipment", label: "MES 설비가동", group: "MES" },
+  { to: "/monitor", label: "시스템 모니터링", group: "장비" },
+  { to: "/update", label: "프로그램 업데이트", group: "장비" },
 ];
 
 /** 현재 경로에 대응하는 NAV 라벨(헤더에 "지금 어디 있는지" 표시용). 매칭 없으면 빈 문자열. */
@@ -90,22 +92,32 @@ export function NavMenu(): JSX.Element {
           role="menu"
           aria-label="대시보드 메뉴"
           data-testid="nav-menu"
-          className="absolute left-0 top-full z-20 mt-1 w-48 rounded-md border border-slate-200 bg-white py-1 shadow-lg"
+          // 화면이 낮으면(가로로 든 휴대폰) 17개가 다 안 들어간다 — 메뉴 안에서 민다.
+          className="absolute left-0 top-full z-20 mt-1 max-h-[calc(100vh-5rem)] w-52 overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg"
         >
-          {NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              role="menuitem"
-              className={({ isActive }) =>
-                `block whitespace-nowrap px-3 py-2 text-sm font-medium ${
-                  isActive ? "bg-brand text-white" : "text-slate-600 hover:bg-slate-100"
-                }`
-              }
-              onClick={() => setOpen(false)}
-            >
-              {n.label}
-            </NavLink>
+          {NAV.map((n, i) => (
+            <Fragment key={n.to}>
+              {(i === 0 || NAV[i - 1].group !== n.group) && (
+                <div
+                  role="presentation"
+                  className={`px-3 pb-1 pt-2 text-xs font-semibold text-slate-500 ${i === 0 ? "" : "mt-1 border-t border-slate-100"}`}
+                >
+                  {n.group}
+                </div>
+              )}
+              <NavLink
+                to={n.to}
+                role="menuitem"
+                className={({ isActive }) =>
+                  `block whitespace-nowrap px-3 py-2 text-sm font-medium ${
+                    isActive ? "bg-brand text-white" : "text-slate-700 hover:bg-slate-100"
+                  }`
+                }
+                onClick={() => setOpen(false)}
+              >
+                {n.label}
+              </NavLink>
+            </Fragment>
           ))}
         </nav>
       )}

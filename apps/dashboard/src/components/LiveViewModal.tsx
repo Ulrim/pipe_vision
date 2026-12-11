@@ -129,7 +129,7 @@ export function LiveViewModal({
           {frameUrl ? (
             <img src={frameUrl} alt={`${camId} 라이브 영상`} className="h-full w-full" data-testid="live-frame" />
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-sm text-slate-400">
+            <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">
               {ended ? "꺼짐" : "영상 기다리는 중…"}
             </div>
           )}

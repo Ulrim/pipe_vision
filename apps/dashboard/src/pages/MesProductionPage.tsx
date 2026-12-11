@@ -51,8 +51,8 @@ export function MesProductionPage(): JSX.Element {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-bold">작업지시별 생산실적</h1>
-        <span className="text-xs text-slate-400">15초마다 갱신</span>
-        {wos.isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        <span className="text-xs text-slate-500">15초마다 갱신</span>
+        {wos.isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
 
       <section className="card">
@@ -108,7 +108,7 @@ export function MesProductionPage(): JSX.Element {
       ) : detail.data ? (
         <ProductionDetail wo={detail.data.work_order} p={detail.data.production} />
       ) : (
-        <p className="text-sm text-slate-400">불러오는 중…</p>
+        <p className="text-sm text-slate-500">불러오는 중…</p>
       )}
 
       <UnassignedSection />
@@ -240,7 +240,7 @@ function ProductionDetail({ wo, p }: { wo: WorkOrderOut; p: ProductionOut }): JS
         <div>
           <h3 className="mb-2 text-sm font-semibold">불량유형</h3>
           {defects.length === 0 ? (
-            <p className="text-sm text-slate-400" data-testid="defects-empty">
+            <p className="text-sm text-slate-500" data-testid="defects-empty">
               불량 없음
             </p>
           ) : (
@@ -258,7 +258,7 @@ function ProductionDetail({ wo, p }: { wo: WorkOrderOut; p: ProductionOut }): JS
             </ul>
           )}
           {p.by_code.MANUAL ? (
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-slate-500">
               재확인 NG = AI 는 양품이라 했지만 작업자 재확인에서 불량이 된 것(유형 없음).
             </p>
           ) : null}
@@ -291,12 +291,15 @@ function ProductionDetail({ wo, p }: { wo: WorkOrderOut; p: ProductionOut }): JS
             <Mini k="첫 검사" v={fmtDateTime(p.first_at)} />
             <Mini k="마지막 검사" v={fmtDateTime(p.last_at)} />
           </dl>
-          <p className="text-xs text-slate-400">검사 행 {fmtNum(p.inspected_rows, 0)}건 기준</p>
+          <p className="text-xs text-slate-500">검사 행 {fmtNum(p.inspected_rows, 0)}건 기준</p>
         </div>
       </div>
     </section>
   );
 }
+
+/** '작업지시 없는 LOT' 을 처음에 몇 줄까지 보일지. */
+export const UNASSIGNED_PREVIEW = 10;
 
 function UnassignedSection(): JSX.Element {
   const q = useQuery({
@@ -304,11 +307,23 @@ function UnassignedSection(): JSX.Element {
     queryFn: fetchUnassignedLots,
     refetchInterval: REFRESH_MS,
   });
-  const rows = q.data ?? [];
+  const all = q.data ?? [];
+  // 오래 쌓이면 수백 줄이 된다 — 화면이 이 표 하나로 5,000px 넘게 늘어져 위의 실적을
+  // 밀어냈다. 최근 것만 먼저 보이고(서버가 최신순으로 준다) 나머지는 눌러서 편다.
+  const [showAll, setShowAll] = useState(false);
+  const rows = showAll ? all : all.slice(0, UNASSIGNED_PREVIEW);
+  const hidden = all.length - rows.length;
   return (
     <section className="card" data-testid="unassigned">
       <div className="border-b border-slate-100 px-4 py-3">
-        <h2 className="font-semibold">작업지시 없는 LOT</h2>
+        <h2 className="font-semibold">
+          작업지시 없는 LOT
+          {all.length > 0 && (
+            <span className="ml-2 text-sm font-normal text-slate-500" data-testid="unassigned-count">
+              {fmtNum(all.length, 0)}건
+            </span>
+          )}
+        </h2>
         <p className="mt-1 text-xs text-slate-500">
           검사 결과는 들어왔는데 어느 작업지시와도 이어지지 않은 LOT 입니다. 검사기에 LOT 을
           잘못 넣었거나 작업지시를 늦게 만든 경우입니다 — 그 LOT 으로 작업지시를 만들면
@@ -339,7 +354,7 @@ function UnassignedSection(): JSX.Element {
                   <Td>
                     <span className="whitespace-nowrap font-medium">{u.lot}</span>
                   </Td>
-                  <Td>{u.work_order ?? <span className="text-slate-400">-</span>}</Td>
+                  <Td>{u.work_order ?? <span className="text-slate-500">-</span>}</Td>
                   <Td>{u.item_code ?? "-"}</Td>
                   <Td right>{fmtNum(u.production.inspected_rows, 0)}</Td>
                   <Td right>
@@ -362,6 +377,19 @@ function UnassignedSection(): JSX.Element {
               )}
             </tbody>
           </table>
+          {(hidden > 0 || showAll) && all.length > UNASSIGNED_PREVIEW && (
+            <div className="border-t border-slate-100 px-4 py-2 text-center">
+              <button
+                type="button"
+                className="btn-ghost px-2 py-1 text-xs"
+                onClick={() => setShowAll((v) => !v)}
+                aria-expanded={showAll}
+                data-testid="unassigned-toggle"
+              >
+                {showAll ? `최근 ${UNASSIGNED_PREVIEW}건만 보기` : `나머지 ${fmtNum(hidden, 0)}건 더 보기`}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -391,7 +419,7 @@ function Tile({
 function Mini({ k, v }: { k: string; v: ReactNode }): JSX.Element {
   return (
     <div>
-      <dt className="text-xs text-slate-400">{k}</dt>
+      <dt className="text-xs text-slate-500">{k}</dt>
       <dd className="font-semibold tabular-nums">{v}</dd>
     </div>
   );

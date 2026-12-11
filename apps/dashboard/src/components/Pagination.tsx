@@ -26,7 +26,7 @@ export function Pagination({
   return (
     <div className="flex items-center justify-between text-sm text-slate-600">
       <span data-testid="page-range">
-        {start}–{end} 행 (페이지 {page})
+        {pageCount === 0 ? `${page}쪽 · 결과 없음` : `${page}쪽 · ${start.toLocaleString()}–${end.toLocaleString()}번째`}
       </span>
       <div className="flex gap-2">
         <button

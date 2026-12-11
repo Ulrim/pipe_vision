@@ -87,8 +87,8 @@ export function MesEquipmentPage(): JSX.Element {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-bold">설비 가동</h1>
-        <span className="text-xs text-slate-400">15초마다 갱신</span>
-        {equipment.isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        <span className="text-xs text-slate-500">15초마다 갱신</span>
+        {equipment.isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
 
       {msg && (
@@ -100,7 +100,7 @@ export function MesEquipmentPage(): JSX.Element {
       {equipment.isError ? (
         <MesError what="설비 조회" error={equipment.error} testid="eq-error" />
       ) : cards.length === 0 && !equipment.isFetching ? (
-        <p className="card p-6 text-center text-slate-400" data-testid="eq-empty">
+        <p className="card p-6 text-center text-slate-500" data-testid="eq-empty">
           사용 중인 설비가 없습니다 — MES 기준정보의 설비 탭에서 등록하세요.
         </p>
       ) : (
@@ -163,7 +163,7 @@ function EquipCard({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold">{eq.name}</span>
-        <span className="text-xs text-slate-400">{eq.code}</span>
+        <span className="text-xs text-slate-500">{eq.code}</span>
         <StatusBadge view={equipStateView(eq.state)} testid={`eq-state-${eq.code}`} />
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
@@ -171,7 +171,7 @@ function EquipCard({
         <dd className="tabular-nums" data-testid={`eq-elapsed-${eq.code}`}>
           {elapsed === null ? "-" : `${fmtDuration(elapsed)}째`}
           {eq.state_since && (
-            <span className="text-xs text-slate-400"> ({fmtDateTime(eq.state_since)} 부터)</span>
+            <span className="text-xs text-slate-500"> ({fmtDateTime(eq.state_since)} 부터)</span>
           )}
         </dd>
         <dt className="text-slate-500">작업지시</dt>
@@ -280,7 +280,7 @@ function Utilization(): JSX.Element {
             data-testid="util-to"
           />
         </Field>
-        <span className="pb-2 text-xs text-slate-400">
+        <span className="pb-2 text-xs text-slate-500">
           가동률 = 가동 ÷ (가동 + 대기 + 고장). 점검과 기록이 없는 시간은 뺍니다.
         </span>
       </div>
@@ -318,11 +318,11 @@ function Utilization(): JSX.Element {
                 >
                   <Td>
                     <span className="font-medium">{r.name}</span>
-                    <span className="text-xs text-slate-400"> {r.equipment_code}</span>
+                    <span className="text-xs text-slate-500"> {r.equipment_code}</span>
                   </Td>
                   <Td right testid={`util-pct-${r.equipment_code}`}>
                     {r.availability_pct === null ? (
-                      <span className="text-slate-400" title="이 기간에 가동·대기·고장 기록이 없습니다">
+                      <span className="text-slate-500" title="이 기간에 가동·대기·고장 기록이 없습니다">
                         -
                       </span>
                     ) : (
@@ -367,7 +367,7 @@ function Events({ code }: { code: string }): JSX.Element {
     <section className="card" data-testid="ev-section">
       <h2 className="border-b border-slate-100 px-4 py-3 font-semibold">
         상태 이력 — {code}
-        <span className="ml-2 text-xs font-normal text-slate-400">최근 {EVENT_LIMIT}건</span>
+        <span className="ml-2 text-xs font-normal text-slate-500">최근 {EVENT_LIMIT}건</span>
       </h2>
       {events.isError ? (
         <div className="p-4">
@@ -393,7 +393,7 @@ function Events({ code }: { code: string }): JSX.Element {
                   <Td>
                     <StatusBadge view={equipStateView(ev.state)} />
                   </Td>
-                  <Td>{ev.reason ?? "-"}</Td>
+                  <Td wrap>{ev.reason ?? "-"}</Td>
                   <Td>
                     <span className="whitespace-nowrap tabular-nums">{fmtDateTime(ev.started_at)}</span>
                   </Td>

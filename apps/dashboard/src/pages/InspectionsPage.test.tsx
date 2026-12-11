@@ -98,7 +98,7 @@ describe("InspectionsPage", () => {
     expect(card).toHaveAttribute("data-verdict", "NG");
     expect(card).toHaveTextContent("LOT NG");
     expect(screen.getByTestId("lot-reasons")).toHaveTextContent("표면 검사 결과 없음");
-    expect(screen.getByTestId("lot-stage-CUT_LENGTH")).toHaveTextContent("LEN 1");
+    expect(screen.getByTestId("lot-stage-CUT_LENGTH")).toHaveTextContent("길이(LEN) 1");
     expect(fetchLotSummary).toHaveBeenCalledWith("LOT-A");
   });
 
@@ -112,5 +112,57 @@ describe("InspectionsPage", () => {
       expect(fetchInspectionImageBlob).toHaveBeenCalledWith(7, "result");
       expect(fetchInspectionImageBlob).toHaveBeenCalledWith(7, "raw");
     });
+  });
+});
+
+describe("InspectionsPage — 표 읽기·키보드·날짜 (2026-12-11 다듬기)", () => {
+  it("편차는 부호와 자리를 고정해 적고, 불량유형은 한국어 이름을 앞세운다", async () => {
+    fetchInspections.mockResolvedValue([
+      row,
+      { ...row, id: 8, deviation_mm: 0.05, meas_length_mm: 380, final_verdict: Verdict.OK, defect_codes: [] },
+    ]);
+    renderApp(<InspectionsPage />);
+    const rows = await screen.findAllByTestId("insp-row");
+    expect(rows[0]).toHaveTextContent("−1.500");
+    expect(rows[0]).toHaveTextContent("248.500");
+    expect(rows[0]).toHaveTextContent("길이(LEN)");
+    expect(rows[1]).toHaveTextContent("+0.050");
+    expect(rows[1]).toHaveTextContent("380.000");
+    // 서버가 전체 건수를 주지 않으므로 '이 쪽' 건수라고 적는다.
+    expect(screen.getByTestId("insp-count")).toHaveTextContent("이 쪽 2건");
+  });
+
+  it("줄에 초점을 두고 Enter 를 치면 상세가 열리고 Esc 로 닫힌다(마우스 없이)", async () => {
+    fetchInspections.mockResolvedValue([row]);
+    renderApp(<InspectionsPage />);
+    const r = await screen.findByTestId("insp-row");
+    r.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByTestId("insp-detail")).toBeInTheDocument();
+    expect(screen.getByTestId("detail-close")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("insp-detail")).toBeNull());
+  });
+
+  it("날짜 조건은 그 날의 처음·끝 시각으로 보낸다(종료일 하루가 빠지지 않게)", async () => {
+    fetchInspections.mockResolvedValue([row]);
+    renderApp(<InspectionsPage />);
+    await screen.findByText("LOT-A");
+    await userEvent.type(screen.getByTestId("filter-from"), "2026-12-04");
+    await userEvent.type(screen.getByTestId("filter-to"), "2026-12-04");
+    await userEvent.click(screen.getByTestId("apply-filters"));
+    await waitFor(() => {
+      const q = fetchInspections.mock.calls.at(-1)?.[0] as { from: string; to: string };
+      const from = new Date(q.from);
+      const to = new Date(q.to);
+      expect([from.getDate(), from.getHours()]).toEqual([4, 0]);
+      expect([to.getDate(), to.getHours(), to.getMinutes()]).toEqual([4, 23, 59]);
+    });
+  });
+
+  it("조건에 맞는 결과가 없으면 무엇을 해 볼지 알려 준다", async () => {
+    fetchInspections.mockResolvedValue([]);
+    renderApp(<InspectionsPage />);
+    expect(await screen.findByTestId("insp-empty")).toHaveTextContent("조건에 맞는 검사 결과가 없습니다");
   });
 });

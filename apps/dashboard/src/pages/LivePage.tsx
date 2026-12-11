@@ -80,7 +80,7 @@ export function LivePage(): JSX.Element {
       )}
 
       {data && stations.length === 0 && (
-        <div className="card p-6 text-center text-slate-500" data-testid="live-empty">
+        <div className="card px-6 py-14 text-center text-base text-slate-600" data-testid="live-empty">
           {DEMO_MODE
             ? "현재 검사 라인은 사용 중이 아닙니다 (가동 중인 스테이션 없음)."
             : "아직 연결된 카메라가 없습니다. 각 파이의 검사 워커가 켜지면 여기에 한 대씩 나타납니다."}
@@ -177,7 +177,7 @@ export function StationCard({ s, now = Date.now() }: { s: StationLive; now?: num
           {stageLabel(s.stage)}
         </span>
         {s.item_code && <span className="text-sm text-slate-500">{s.item_code}</span>}
-        {s.lot && <span className="text-sm text-slate-400">{s.lot}</span>}
+        {s.lot && <span className="text-sm text-slate-500">{s.lot}</span>}
         {s.training && (
           <span
             className="rounded border-2 border-sky-700 bg-sky-100 px-1.5 text-sm font-bold text-sky-900"
@@ -343,7 +343,7 @@ function ProcStat({ s }: { s: StationLive }) {
 function Stat({ k, v, sub, alert }: { k: string; v: string; sub: string; alert?: boolean }) {
   return (
     <div>
-      <dt className="text-xs text-slate-400">{k}</dt>
+      <dt className="text-xs text-slate-500">{k}</dt>
       <dd className="font-semibold tabular-nums">{v}</dd>
       <div className={`text-xs ${alert ? "font-semibold text-ng" : "text-slate-500"}`}>{sub}</div>
     </div>
@@ -354,7 +354,7 @@ function Stat({ k, v, sub, alert }: { k: string; v: string; sub: string; alert?:
 export function HostRow({ host }: { host: StationHost | null }): JSX.Element {
   if (!host) {
     return (
-      <div className="text-xs text-slate-400" data-testid="card-host-none">
+      <div className="text-xs text-slate-500" data-testid="card-host-none">
         파이 상태 정보 없음 (이 워커는 상태를 보내지 않는 이전 버전 — 업데이트하면 보입니다)
       </div>
     );

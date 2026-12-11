@@ -29,6 +29,7 @@ import {
 } from "@/api/endpoints";
 import { triggerBlobDownload } from "@/lib/download";
 import { useAuthedImage } from "@/hooks/useAuthedImage";
+import { defectLabel } from "@/lib/mes";
 import { useAuthStore, canEdit } from "@/store/auth";
 import { fmtDateTime, fmtNum } from "@/lib/format";
 
@@ -150,7 +151,7 @@ export function LabelingPage(): JSX.Element {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-bold">정답 라벨링</h1>
-        <span className="text-sm text-slate-400">
+        <span className="text-sm text-slate-500">
           이번 세션 {saved}건 저장 · 대기 {remaining}건
         </span>
         {!editable && (
@@ -161,7 +162,7 @@ export function LabelingPage(): JSX.Element {
         {editable && (
           <div className="ml-auto flex items-center gap-2">
             {exporter.isSuccess && (
-              <span className="text-sm text-slate-400" data-testid="label-export-done">
+              <span className="text-sm text-slate-500" data-testid="label-export-done">
                 {exporter.data.count}건 내보냄
               </span>
             )}
@@ -190,8 +191,8 @@ export function LabelingPage(): JSX.Element {
 
       {!isLoading && !current && (
         <div className="card p-6 text-center" data-testid="label-empty">
-          <p className="font-semibold">라벨링할 이미지가 없습니다.</p>
-          <p className="mt-1 text-sm text-slate-400">
+          <p className="font-semibold">라벨링할 사진이 없습니다.</p>
+          <p className="mt-1 text-sm text-slate-500">
             검사를 더 진행하거나, 이미 모두 라벨링을 마쳤습니다.
           </p>
         </div>
@@ -211,7 +212,7 @@ export function LabelingPage(): JSX.Element {
               <span className="font-semibold">
                 검사 #{current.inspection_id} · LOT {current.lot}
                 {current.cam_id && (
-                  <span className="ml-1 font-normal text-slate-400">· {current.cam_id}</span>
+                  <span className="ml-1 font-normal text-slate-500">· {current.cam_id}</span>
                 )}
                 {current.review_flag && (
                   <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-800">
@@ -228,13 +229,13 @@ export function LabelingPage(): JSX.Element {
                   </span>
                 )}
               </span>
-              <span className="text-slate-400">
+              <span className="text-slate-500">
                 {fmtDateTime(current.inspected_at)}
               </span>
             </div>
             {img.loading && (
-              <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
-                이미지 로딩…
+              <div className="flex flex-1 items-center justify-center text-sm text-slate-500">
+                사진을 불러오는 중…
               </div>
             )}
             {bundle && (
@@ -258,8 +259,8 @@ export function LabelingPage(): JSX.Element {
               />
             )}
             {img.error && (
-              <div className="flex flex-1 items-center justify-center text-center text-sm text-slate-400">
-                이미지를 불러오지 못했습니다(보관기간 경과 가능).
+              <div className="flex flex-1 items-center justify-center text-center text-sm text-slate-500">
+                사진을 불러오지 못했습니다(보관기간이 지났을 수 있습니다).
               </div>
             )}
           </div>
@@ -286,8 +287,8 @@ export function LabelingPage(): JSX.Element {
                     }`}
                   >
                     <span className="text-base">{c.label}</span>
-                    <span className="ml-1 text-xs text-slate-400">[{c.key}]</span>
-                    <span className="block text-xs text-slate-400">{c.hint}</span>
+                    <span className="ml-1 text-xs text-slate-500">[{c.key}]</span>
+                    <span className="block text-xs text-slate-500">{c.hint}</span>
                   </button>
                 ))}
               </div>
@@ -303,7 +304,7 @@ export function LabelingPage(): JSX.Element {
                     : "border-slate-200 hover:bg-slate-50"
                 }`}
               >
-                정상 (문제 없음) <span className="text-xs text-slate-400">[0]</span>
+                정상 (문제 없음) <span className="text-xs text-slate-500">[0]</span>
               </button>
 
               <label className="mt-3 flex items-center gap-2 text-sm">
@@ -315,7 +316,7 @@ export function LabelingPage(): JSX.Element {
                 />
                 <span>
                   <b>애매함(경계)</b> [B] — 사람이 봐도 판정이 갈리는 것.
-                  <span className="text-slate-400">
+                  <span className="text-slate-500">
                     {" "}버리지 말고 표시해 주세요. 이게 정확도를 올립니다.
                   </span>
                 </span>
@@ -351,7 +352,7 @@ export function LabelingPage(): JSX.Element {
               {/* 시스템 판정은 접어 둔다 — 먼저 보면 사람이 거기 끌려간다. */}
               <button
                 type="button"
-                className="mt-3 text-xs text-slate-400 underline"
+                className="mt-3 text-xs text-slate-500 underline"
                 onClick={() => setShowSystem((v) => !v)}
                 data-testid="label-toggle-system"
               >
@@ -360,15 +361,15 @@ export function LabelingPage(): JSX.Element {
               {showSystem && (
                 <dl className="mt-2 text-sm" data-testid="label-system">
                   <div className="flex gap-2">
-                    <dt className="text-slate-400">시스템 판정</dt>
+                    <dt className="text-slate-500">시스템 판정</dt>
                     <dd className="font-semibold">{current.final_verdict ?? "-"}</dd>
                   </div>
                   <div className="flex gap-2">
-                    <dt className="text-slate-400">불량유형</dt>
+                    <dt className="text-slate-500">불량유형</dt>
                     <dd>{current.defect_codes.join(", ") || "-"}</dd>
                   </div>
                   <div className="flex gap-2">
-                    <dt className="text-slate-400">측정 길이</dt>
+                    <dt className="text-slate-500">측정 길이</dt>
                     <dd>{fmtNum(current.meas_length_mm, 2)} mm</dd>
                   </div>
                 </dl>
@@ -437,12 +438,13 @@ function ProgressBar({
     <div className="card p-4" data-testid="label-progress">
       <div className="mb-2 flex flex-wrap gap-4 text-sm">
         <span>
-          라벨 완료 <b className="tabular-nums">{progress.labeled_total}</b>
+          라벨 완료 <b className="tabular-nums">{progress.labeled_total.toLocaleString()}</b>
         </span>
-        <span className="text-slate-400">
-          남은 이미지 {progress.unlabeled_total}
+        <span className="text-slate-500">
+          남은 사진 {progress.unlabeled_total.toLocaleString()}
         </span>
-        <span className="text-slate-400">경계 샘플 {progress.border_count}</span>
+        <span className="text-slate-500">애매함(경계) {progress.border_count.toLocaleString()}</span>
+        <span className="text-slate-500">· 막대는 유형별 모은 수 / 목표 수</span>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {Object.entries(progress.by_class).map(([code, v]) => {
@@ -452,8 +454,12 @@ function ProgressBar({
               {/* "무엇이 부족한지" 알려주는 장치인데 2px 막대에 깨알 숫자라
                   읽히지 않았다. 검수자가 다음에 무엇을 모을지 정하는 근거다. */}
               <div className="flex justify-between text-sm">
-                <span className="font-semibold">{code}</span>
-                <span className="tabular-nums text-slate-500">
+                {/* 한국어 이름을 앞에(코드는 작게) — "DIS 0/50" 은 검수자가 못 읽는다. */}
+                <span className="font-semibold">
+                  {code === "OK" ? "정상" : defectLabel(code)}
+                  <span className="ml-1 text-xs font-normal text-slate-500">{code}</span>
+                </span>
+                <span className="tabular-nums text-slate-500" title="모은 수 / 목표 수">
                   {v.count}/{v.target}
                 </span>
               </div>

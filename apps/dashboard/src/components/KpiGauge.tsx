@@ -1,9 +1,10 @@
 import type { KpiGaugeSpec } from "@/lib/kpi";
 
+// 흰 글자 배지·작은 숫자에도 대비 4.5:1 이 나오는 진한 색(종전 #16a34a 는 3.3:1).
 const STATUS_COLOR: Record<KpiGaugeSpec["status"], string> = {
-  pass: "#16a34a",
-  warn: "#d97706",
-  fail: "#dc2626",
+  pass: "#15803d",
+  warn: "#b45309",
+  fail: "#b91c1c",
 };
 const STATUS_LABEL: Record<KpiGaugeSpec["status"], string> = {
   pass: "달성",
@@ -91,7 +92,7 @@ export function KpiGauge({ spec }: { spec: KpiGaugeSpec }): JSX.Element {
         title={`${spec.value}${spec.unit}`}
       >
         {formatValue(spec.value)}
-        <span className="ml-0.5 text-sm font-normal text-slate-400">
+        <span className="ml-0.5 text-sm font-normal text-slate-500">
           {spec.unit}
         </span>
       </div>
@@ -115,7 +116,7 @@ export function KpiGauge({ spec }: { spec: KpiGaugeSpec }): JSX.Element {
       </div>
 
       <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="text-slate-400">
+        <span className="text-slate-500">
           목표 {spec.direction === "lower" ? "≤" : "="}{" "}
           {formatValue(spec.target)}
           {spec.unit}

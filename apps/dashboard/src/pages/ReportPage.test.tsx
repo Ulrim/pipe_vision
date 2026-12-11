@@ -32,7 +32,7 @@ vi.mock("@/lib/download", () => ({
   triggerBlobDownload: (...a: unknown[]) => triggerBlobDownload(...a),
 }));
 
-import { ReportPage } from "./ReportPage";
+import { ReportPage, periodLabel } from "./ReportPage";
 
 const summary: KpiSummary = {
   period: "2026-06", total_inspected: 100, defect_count: 1,
@@ -87,7 +87,7 @@ describe("ReportPage", () => {
       expect(fetchKpiReport).toHaveBeenCalledWith(expect.any(String), "pdf");
       expect(triggerBlobDownload).toHaveBeenCalledWith(blob, "report.pdf");
     });
-    expect(await screen.findByTestId("report-msg")).toHaveTextContent("완료");
+    expect(await screen.findByTestId("report-msg")).toHaveTextContent("내려받았습니다");
   });
 
   it("엑셀 내보내기 실패 시 오류 메시지", async () => {
@@ -95,7 +95,7 @@ describe("ReportPage", () => {
     renderApp(<ReportPage />);
     await screen.findByTestId("report-preview");
     await userEvent.click(screen.getByTestId("download-xlsx"));
-    expect(await screen.findByTestId("report-msg")).toHaveTextContent("실패");
+    expect(await screen.findByTestId("report-msg")).toHaveTextContent("내려받지 못했습니다");
     expect(fetchKpiReport).toHaveBeenCalledWith(expect.any(String), "xlsx");
   });
 });
@@ -127,4 +127,32 @@ describe("ReportPage 미리보기 상세 (M12)", () => {
     expect(await screen.findByTestId("daily-ppm-trend")).toBeInTheDocument();
     expect(screen.getByTestId("defect-bar")).toBeInTheDocument();
   });
+});
+
+describe("ReportPage — 숫자·기간 표기 (2026-12-11 다듬기)", () => {
+  it("기간은 'YYYY년 M월' 로 적는다", () => {
+    expect(periodLabel("2026-12")).toBe("2026년 12월");
+    expect(periodLabel("2026-06")).toBe("2026년 6월");
+    expect(periodLabel("이상한값")).toBe("이상한값");
+  });
+  it("미리보기 조회가 실패하면 '불러오는 중' 으로 남지 않고 이유를 적는다", async () => {
+    fetchKpiReportPreview.mockRejectedValue(new Error("이 달에는 자료가 없습니다"));
+    renderApp(<ReportPage />);
+    expect(await screen.findByTestId("report-error")).toHaveTextContent("이 달에는 자료가 없습니다");
+    expect(screen.queryByText(/불러오는 중/)).toBeNull();
+  });
+  it("달성표의 숫자는 천 단위를 끊고 뜻 없는 소수 0 을 뗀다", async () => {
+    fetchKpiReportPreview.mockResolvedValue({
+      ...preview,
+      targets: [
+        { key: "process_defect_ppm", label: "공정불량률 (ppm)", label_en: "", target: "600 이하", baseline: "2000", actual: "3125.000", achieved: false },
+      ],
+    });
+    renderApp(<ReportPage />);
+    const table = await screen.findByTestId("target-table");
+    expect(table).toHaveTextContent("3,125");
+    expect(table).toHaveTextContent("2,000");
+    expect(table).not.toHaveTextContent("3125.000");
+  });
+
 });
