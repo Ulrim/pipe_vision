@@ -202,6 +202,8 @@ app.add_middleware(
     allow_credentials=_settings.cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
+    # 다른 출처(Vercel 화면)의 브라우저가 읽을 수 있게 내놓는 응답 헤더(2026-12-11).
+    expose_headers=["X-Total-Count"],
 )
 
 app.include_router(auth.router)

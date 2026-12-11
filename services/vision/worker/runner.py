@@ -58,6 +58,7 @@ from .hostinfo import HostInfo
 from .timing import CycleClock, per_ea_ms
 from vision.fieldio import SignalTower  # noqa: E402
 from .config import WorkerConfig, default_lot
+from .errors import error_fields
 from .dataset import ensure_dataset
 from .live import LivePublisher, LockedCamera
 from .spool import SpoolQueue
@@ -575,7 +576,8 @@ class Worker:
                     "mismatch": bool(mismatch),
                     "proc_time_ms": int(proc_time_ms),
                     "ts": ts,
-                    "error": error,
+                    # error = 한국어 요약(화면이 그대로 띄운다), error_detail = 예외 원문(2026-12-11).
+                    **error_fields(error),
                     "host": self._host_payload(),
                     # 단계별 처리시간(취득·판정·저장·직전 전송) — 어디가 느린지.
                     "timings": timings,

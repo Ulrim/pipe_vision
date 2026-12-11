@@ -182,6 +182,8 @@ class SystemStatus(BaseModel):
     inspection: InspectionStats
     active_order: Optional[ActiveOrderInfo] = None
     recent_errors: list[RecentError]
+    #: 연속 NG 알람 임계값(AIVIS_CONSEC_NG_THRESHOLD, 2026-12-11). 오더가 없어도 나온다.
+    consecutive_ng_threshold: Optional[int] = None
     #: MES 연계 요약(2026-12-11). DB 가 죽었으면 state="unknown".
     mes: MesLinkInfo = MesLinkInfo()
 
@@ -590,6 +592,7 @@ def system_status(
         active_order=active,
         recent_errors=errors,
         mes=mes_info,
+        consecutive_ng_threshold=get_settings().consec_ng_threshold,
     )
 
 
@@ -678,6 +681,8 @@ class StationLive(BaseModel):
     detected: Optional[int] = None
     mismatch: Optional[bool] = None
     error: Optional[str] = None
+    #: 오류 원문(예외 문자열, 2026-12-11). error 는 한국어 요약 — 화면은 error 를 띄우고 이것은 '자세히' 에.
+    error_detail: Optional[str] = None
     proc_time_ms: Optional[int] = None
     #: 마지막 사이클 단계별 ms — grab(취득)·infer(판정)·save(이미지 저장)·
     #: total·per_ea(다발이면 1개당)·n·post(직전 결과 전송).
@@ -871,6 +876,7 @@ def system_stations(
                 detected=cycle.get("detected"),
                 mismatch=cycle.get("mismatch"),
                 error=cycle.get("error"),
+                error_detail=cycle.get("error_detail"),
                 proc_time_ms=cycle.get("proc_time_ms"),
                 timings=cycle.get("timings"),
                 waiting=bool(cycle.get("waiting", False)),

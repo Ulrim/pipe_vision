@@ -6,14 +6,14 @@ import logging
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
-from sqlalchemy import Text, cast, select
+from pydantic import BaseModel, TypeAdapter
+from sqlalchemy import Text, cast, func, select
 from sqlalchemy.orm import Session
 
 from aivis_types import (
@@ -91,7 +91,9 @@ class BatchStatus(BaseModel):
     mismatch: bool = False  # detected != expected
     proc_time_ms: int = 0
     stage: Optional[str] = None  # 지금 돌고 있는 검사 모드(InspectionStage 값)
-    error: Optional[str] = None  # 취득/검사 오류 요약(정상은 None)
+    error: Optional[str] = None  # 취득/검사 오류 요약(정상은 None). 2026-12-11 부터 한국어 한 줄
+    #: 오류 원문(예외 문자열, 2026-12-11). 구 워커는 안 보낸다 — 그때는 error 가 원문이다.
+    error_detail: Optional[str] = None
     host: Optional[WorkerHost] = None  # 그 파이 자신의 상태(구 워커는 안 보냄)
     # 단계별 처리시간 ms(2026-10-10): grab/infer/save/total/per_ea/n/post.
     # proc_time_ms 는 이제 취득~저장(§1.2 정의) — 이 분해로 어디가 느린지 본다.
@@ -271,6 +273,7 @@ async def broadcast_status(
             "mismatch": body.mismatch,
             "proc_time_ms": body.proc_time_ms,
             "error": body.error,
+            "error_detail": body.error_detail,
             "timings": body.timings,
             "waiting": body.waiting,
             "lot": body.lot,
@@ -302,14 +305,61 @@ def retry_local_queue(
     return local_queue.drain_to_db()
 
 
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_KST = timezone(timedelta(hours=9))
+_DT = TypeAdapter(datetime)
+
+
+def parse_period_bound(value: Optional[str], *, end: bool, name: str) -> tuple[Optional[datetime], bool]:
+    """조회 기간의 한쪽 끝. (시각, 그 시각을 포함하지 않는가) 를 돌려준다.
+
+    - **날짜만**(`2026-12-11`) 오면 **한국 날짜의 하루**로 읽는다(2026-12-11). 시작이면 그날 0시(KST),
+      끝이면 **그날 전체를 포함** — 다음 날 0시(KST) 미만. 종전엔 0시 **UTC** 로 읽어, 한국 9시 이전의
+      검사가 전날로 넘어가고 끝 날짜의 검사는 0시 정각 것만 잡혔다.
+    - 시각까지 오면(`2026-12-11T05:00:00Z`, `…+09:00`) 종전 그대로 — 그 시각 이상 / 이하.
+    """
+    if value is None or not str(value).strip():
+        return None, False
+    text = str(value).strip()
+    if _DATE_ONLY.match(text):
+        try:
+            day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=_KST)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"{name}: 날짜 형식은 YYYY-MM-DD") from None
+        if end:
+            return (day + timedelta(days=1)).astimezone(timezone.utc), True
+        return day.astimezone(timezone.utc), False
+    try:
+        return _DT.validate_python(text), False
+    except Exception:  # noqa: BLE001 - pydantic ValidationError
+        raise HTTPException(
+            status_code=422,
+            detail=f"{name}: 날짜(YYYY-MM-DD, 한국 날짜) 또는 시각(ISO 8601)이어야 한다") from None
+
+
+def _apply_period(stmt, from_raw: Optional[str], to_raw: Optional[str]):
+    start, _ = parse_period_bound(from_raw, end=False, name="from")
+    stop, exclusive = parse_period_bound(to_raw, end=True, name="to")
+    if start is not None:
+        stmt = stmt.where(Inspection.inspected_at >= start)
+    if stop is not None:
+        stmt = stmt.where(Inspection.inspected_at < stop if exclusive
+                          else Inspection.inspected_at <= stop)
+    return stmt
+
+
 @router.get("", response_model=list[InspectionResult])
 def list_inspections(
+    response: Response,
     db: Session = Depends(get_db),
     lot: Optional[str] = Query(None),
     item: Optional[str] = Query(None, description="item_code"),
     verdict: Optional[Verdict] = Query(None, description="final_verdict OK/NG"),
-    from_: Optional[datetime] = Query(None, alias="from"),
-    to: Optional[datetime] = Query(None),
+    from_: Optional[str] = Query(
+        None, alias="from",
+        description="시작. 날짜만(YYYY-MM-DD)이면 한국 날짜의 0시, 시각(ISO 8601)이면 그 시각 이상"),
+    to: Optional[str] = Query(
+        None, description="끝. 날짜만이면 한국 날짜의 그날 전체 포함, 시각이면 그 시각 이하"),
     cam_id: Optional[str] = Query(None, description="스테이션(카메라) ID"),
     stage: Optional[str] = Query(
         None, description="검사 단계(모드): CUT_LENGTH|POST_WASH_SURFACE|CRATE_COUNT"
@@ -322,6 +372,9 @@ def list_inspections(
 
     스테이션이 2대 이상이면 길이 행과 개수 행이 한 표에 섞인다(2026-10-08).
     cam_id·stage 로 갈라 볼 수 있어야 "어느 스테이션의 NG 인가" 를 읽는다.
+
+    응답 본문은 종전대로 배열이다. 조건에 맞는 **전체 건수**는 `X-Total-Count` 헤더로 낸다
+    (2026-12-11 — 화면이 "몇 건 중 몇 건" 과 쪽 수를 알 수 있게. limit·offset 과 무관한 수).
     """
     stmt = select(Inspection)
     if lot:
@@ -334,10 +387,9 @@ def list_inspections(
         stmt = stmt.where(Inspection.cam_id == cam_id)
     if stage:
         stmt = stmt.where(Inspection.inspection_stage == stage.upper())
-    if from_:
-        stmt = stmt.where(Inspection.inspected_at >= from_)
-    if to:
-        stmt = stmt.where(Inspection.inspected_at <= to)
+    stmt = _apply_period(stmt, from_, to)
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar() or 0
+    response.headers["X-Total-Count"] = str(int(total))
     stmt = stmt.order_by(Inspection.inspected_at.desc()).limit(limit).offset(offset)
     rows = db.execute(stmt).scalars().all()
     return [inspection_to_schema(r) for r in rows]

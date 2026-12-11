@@ -82,6 +82,7 @@ def test_response_schema_contract(client, auth):
     assert set(body) == {
         "ts", "system", "services", "inspection", "active_order", "recent_errors",
         "mes",  # 2026-12-11 추가(기존 필드는 그대로) — MES 연계 요약
+        "consecutive_ng_threshold",  # 2026-12-11 추가 — 연속 NG 알람 임계값
     }
     assert isinstance(body["ts"], str)
 

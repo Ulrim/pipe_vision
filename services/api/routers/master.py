@@ -26,6 +26,7 @@ from aivis_types import (
 )
 
 from core import order_rev
+from core.config import get_settings
 from core.logging import write_log
 from core.security import CurrentUser, require_min_role, require_operator_or_service
 from db.base import get_db
@@ -107,6 +108,8 @@ class ActiveOrderOut(ActiveOrderIn):
     #: 이 품목·LOT·작업지시가 어디서 왔나(2026-12-11): "station" = 그 스테이션만의 오더,
     #: "global" = 전역 오더. `?cam_id=` 없이 조회하면 항상 "global".
     order_source: Optional[str] = None
+    #: 연속 NG 알람 임계값(AIVIS_CONSEC_NG_THRESHOLD, 2026-12-11) — 화면이 숫자를 박아 두지 않게.
+    consecutive_ng_threshold: Optional[int] = None
 
 
 class StationOut(BaseModel):
@@ -153,6 +156,7 @@ def _active_out(row: Optional[ActiveOrder],
         updated_at=at,
         training=is_training_lot(lot),
         order_source=order_source,
+        consecutive_ng_threshold=get_settings().consec_ng_threshold,
     )
 
 
