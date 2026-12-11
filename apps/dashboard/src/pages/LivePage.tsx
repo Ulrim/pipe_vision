@@ -17,6 +17,7 @@ import { fmtNum } from "@/lib/format";
 import { LiveViewModal } from "@/components/LiveViewModal";
 import { hmiUrlFor } from "@/lib/env";
 import { isCountStage, reasonLines, stageLabel } from "@/lib/stage";
+import { DEMO_MODE } from "@/lib/demo";
 
 /** 갱신 주기(ms). 작업자 화면만큼 빠를 필요는 없지만 "지금" 이어야 한다. */
 export const LIVE_REFETCH_MS = 2000;
@@ -80,7 +81,9 @@ export function LivePage(): JSX.Element {
 
       {data && stations.length === 0 && (
         <div className="card p-6 text-center text-slate-500" data-testid="live-empty">
-          아직 연결된 카메라가 없습니다. 각 파이의 검사 워커가 켜지면 여기에 한 대씩 나타납니다.
+          {DEMO_MODE
+            ? "현재 검사 라인은 사용 중이 아닙니다 (가동 중인 스테이션 없음)."
+            : "아직 연결된 카메라가 없습니다. 각 파이의 검사 워커가 켜지면 여기에 한 대씩 나타납니다."}
         </div>
       )}
 
