@@ -836,6 +836,16 @@ def review_inspection(
         if isinstance(body.manual_verdict, Verdict)
         else body.manual_verdict
     )
+    # 작업자가 고른 불량유형(미검 입력). 양품으로 넣으면 비우고, 불량인데 생략하면 종전 값을 둔다.
+    if row.manual_verdict != Verdict.NG.value:
+        row.manual_defect_codes = None
+    elif body.manual_defect_codes is not None:
+        codes: list[str] = []
+        for c in body.manual_defect_codes:
+            v = c.value if hasattr(c, "value") else str(c)
+            if v not in codes:
+                codes.append(v)
+        row.manual_defect_codes = codes or None
     # review_flag 미지정 시 처리 완료로 해제.
     row.review_flag = bool(body.review_flag) if body.review_flag is not None else False
     if body.operator:
@@ -845,7 +855,9 @@ def review_inspection(
     write_log(
         db,
         category=LogCategory.USER,
-        message=f"review insp={insp_id} manual={row.manual_verdict} by={user.username}",
+        message=f"review insp={insp_id} manual={row.manual_verdict}"
+                f"{' codes=' + ','.join(row.manual_defect_codes) if row.manual_defect_codes else ''}"
+                f" by={user.username}",
         commit=False,
     )
     db.commit()

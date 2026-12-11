@@ -124,3 +124,33 @@ def test_worker_error_detail_reaches_the_live_view(client, auth):
     me = next(s for s in client.get("/system/stations", headers=auth("op1")).json()["stations"]
               if s["cam_id"] == "PER-ERR-CAM")
     assert me["error"] == "grab timeout" and me["error_detail"] is None
+
+
+# --- 미검 입력의 불량 유형(2026-12-11) ---------------------------------------------
+def test_review_keeps_manual_defect_codes(client, auth):
+    """양품 건을 '실제 불량'으로 넣을 때 고른 유형이 기록에 남고, 검사기 판정은 그대로다. 양품으로 되돌리면 비운다."""
+    _seed(client, auth)
+    h = auth("op1")
+    ts = datetime(2026, 12, 11, 3, 0, tzinfo=timezone.utc)
+    _post(client, ts, cam_id="MISS-CAM")
+    rid = next(x for x in client.get("/inspection", headers=h, params={"limit": 200}).json()
+               if x["cam_id"] == "MISS-CAM")["id"]
+    r = client.patch(f"/inspection/{rid}/review", headers=h,
+                     json={"manual_verdict": "NG", "manual_defect_codes": ["OIL", "SCR", "OIL"]})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["manual_verdict"] == "NG" and body["manual_defect_codes"] == ["OIL", "SCR"]
+    assert body["final_verdict"] == "OK" and body["defect_codes"] == []
+    # 목록에서도 같다(새로고침한 화면이 읽는 곳).
+    rows = client.get("/inspection", headers=h, params={"limit": 50}).json()
+    assert next(x for x in rows if x["id"] == rid)["manual_defect_codes"] == ["OIL", "SCR"]
+    # 유형 없이 다시 불량으로 저장하면 종전 값을 둔다(옛 화면 호환).
+    r = client.patch(f"/inspection/{rid}/review", headers=h, json={"manual_verdict": "NG"})
+    assert r.json()["manual_defect_codes"] == ["OIL", "SCR"]
+    # 모르는 코드는 받지 않는다.
+    r = client.patch(f"/inspection/{rid}/review", headers=h,
+                     json={"manual_verdict": "NG", "manual_defect_codes": ["BOGUS"]})
+    assert r.status_code == 422
+    # 양품으로 되돌리면 비운다.
+    r = client.patch(f"/inspection/{rid}/review", headers=h, json={"manual_verdict": "OK"})
+    assert r.json()["manual_verdict"] == "OK" and r.json()["manual_defect_codes"] is None

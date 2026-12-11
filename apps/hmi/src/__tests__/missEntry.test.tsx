@@ -107,9 +107,9 @@ describe("재확인 화면 — 양품 건(미검 입력)", () => {
     fireEvent.click(save);
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    // 요청 본문 = 기존 재확인 입력과 같은 모양(불량 유형을 실을 자리가 없다).
+    // 요청 본문 = 기존 재확인 입력 + 고른 불량 유형(기록에 남는다).
     expect(srv.patches).toEqual([
-      { id: 40, body: { manual_verdict: "NG", review_flag: false, operator: "kim" } },
+      { id: 40, body: { manual_verdict: "NG", review_flag: false, operator: "kim", manual_defect_codes: ["LEN"] } },
     ]);
     expect(srv.calls).toContain("PATCH /inspection/40/review");
     // 검사기 판정 수는 그대로(불량 0), 미검만 1.
@@ -127,8 +127,8 @@ describe("재확인 화면 — 양품 건(미검 입력)", () => {
     expect(within(screen.getByTestId("miss-types")).getAllByRole("button")).toHaveLength(3);
     expect(screen.getByTestId("review-next")).toBeDisabled();
     expect(screen.getByTestId("review-hint")).toHaveTextContent("불량 유형을 고르면");
-    // 유형이 서버에 남는 것처럼 보이게 두지 않는다.
-    expect(screen.getByTestId("miss-types-note")).toHaveTextContent("이 화면에만 표시");
+    // 고른 유형은 기록에 남는다 — '화면에만 표시' 안내는 없다.
+    expect(screen.queryByTestId("miss-types-note")).toBeNull();
 
     fireEvent.click(screen.getByTestId("miss-type-OIL"));
     fireEvent.click(screen.getByTestId("miss-type-SCR"));
@@ -430,7 +430,7 @@ describe("화면 통합 — 미검 입력", () => {
     await waitFor(() => expect(screen.queryByTestId("review-dialog")).toBeNull());
 
     expect(srv.patches).toEqual([
-      { id: 1002, body: { manual_verdict: "NG", review_flag: false, operator: "kim" } },
+      { id: 1002, body: { manual_verdict: "NG", review_flag: false, operator: "kim", manual_defect_codes: ["LEN"] } },
     ]);
     const after = screen
       .getAllByTestId("batch-tube")

@@ -182,6 +182,8 @@ export interface InspectionResult {
   // 운영/재확인
   review_flag: boolean;
   manual_verdict?: Verdict | null;
+  /** 재확인에서 '실제 불량'으로 넣을 때 작업자가 고른 불량유형(미검 입력). 검사기 판정(defect_codes)은 그대로다. */
+  manual_defect_codes?: DefectCode[] | null;
   mes_synced: boolean;
 }
 
@@ -190,6 +192,8 @@ export interface ReviewUpdate {
   manual_verdict: Verdict;
   review_flag?: boolean | null;
   operator?: string | null;
+  /** '실제 불량'(manual_verdict=NG)일 때 고른 불량유형. 생략하면 종전 값 유지, OK 면 서버가 비운다. */
+  manual_defect_codes?: DefectCode[] | null;
 }
 
 /** 검사 이미지 경로 응답 (GET /inspection/{id}/images, M8). */

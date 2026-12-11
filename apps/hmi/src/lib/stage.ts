@@ -201,10 +201,12 @@ export function missTypeOptions(stage: string | null | undefined): string[] {
  * 서버에 남지 않아 새로고침 뒤에는 알 수 없다 → 빈 배열.
  */
 export function missCodesOf(
-  r: Pick<InspectionResult, "inspection_stage">,
+  r: Pick<InspectionResult, "inspection_stage" | "manual_defect_codes">,
   local?: string[] | null,
 ): string[] {
   if (local && local.length > 0) return local;
+  // 서버에 남은 유형(새로고침·다른 화면에서도 같다).
+  if (r.manual_defect_codes && r.manual_defect_codes.length > 0) return r.manual_defect_codes;
   const opts = r.inspection_stage ? missTypeOptions(r.inspection_stage) : [];
   return opts.length === 1 ? opts : [];
 }

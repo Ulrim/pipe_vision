@@ -205,6 +205,11 @@ class InspectionResult(BaseModel):
     # 운영/재확인
     review_flag: bool = Field(False, description="오검/미검 후보(재확인 대상)")
     manual_verdict: Optional[Verdict] = Field(None, description="작업자 재확인 결과")
+    manual_defect_codes: Optional[List[DefectCode]] = Field(
+        None,
+        description="작업자가 재확인에서 '실제 불량'으로 넣을 때 고른 불량유형(미검 입력, 2026-12-11). "
+        "검사기 판정(defect_codes)은 바뀌지 않는다",
+    )
     mes_synced: bool = Field(False, description="MES 연계 완료 여부")
 
 
@@ -218,6 +223,11 @@ class ReviewUpdate(BaseModel):
         None, description="재확인 처리 후 플래그(미지정 시 False로 해제)"
     )
     operator: Optional[str] = Field(None, description="재확인 수행 작업자")
+    manual_defect_codes: Optional[List[DefectCode]] = Field(
+        None,
+        description="'실제 불량'(manual_verdict=NG)으로 넣을 때 작업자가 고른 불량유형. "
+        "생략하면 종전 값을 그대로 둔다. manual_verdict=OK 면 서버가 비운다",
+    )
 
 
 class InspectionImages(BaseModel):

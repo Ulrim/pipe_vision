@@ -172,6 +172,12 @@ if command -v apt-get >/dev/null 2>&1; then
     ok "카메라 패키지 준비 완료"
   fi
 
+  # 한글 글꼴 — 월간 리포트 PDF 에 글꼴을 넣는 데 쓴다(없으면 일부 뷰어에서 글자가 비어 보인다).
+  # 화면(크로미움)의 한글 표시에도 쓰인다. 못 깔아도 설치는 계속한다.
+  if ! $WORKER_ONLY; then
+    apt_install_one fonts-nanum || warn "한글 글꼴(fonts-nanum)을 설치하지 못했습니다 — 리포트 PDF 글자가 일부 뷰어에서 비어 보일 수 있습니다:  sudo apt install fonts-nanum"
+  fi
+
   MISSING_BUILD=""
   $WORKER_ONLY && PKGS_BUILD=""     # 워커 전용은 화면을 만들지 않는다 — node 가 필요 없다
   for p in $PKGS_BUILD; do

@@ -43,7 +43,7 @@ NULL 이면 환산 안 함. 마이그레이션 0013).
 표면(0~1): `oil_score`, `discolor_score`, `scratch_score` (NUMERIC(5,4)).
 종합: `final_verdict`(NOT NULL OK/NG), `defect_codes`(TEXT[] {LEN,OIL,DIS,SCR,MULTI}),
 `confidence`, `raw_image_path`, `result_image_path`, `proc_time_ms`(처리속도 KPI).
-운영/재확인: `review_flag`(BOOL d.false), `manual_verdict`(OK/NG), `mes_synced`(BOOL d.false),
+운영/재확인: `review_flag`(BOOL d.false), `manual_verdict`(OK/NG), `manual_defect_codes`(TEXT[], 2026-12-11 마이그레이션 0016 — 미검 입력 때 작업자가 고른 불량유형. 검사기 판정 `defect_codes` 와 따로 둔다), `mes_synced`(BOOL d.false),
 `mes_consumed_at`(TIMESTAMPTZ, 2026-12-11 마이그레이션 0015 — 연계 행을 보관기한으로 정리할 때 MES 가
 가져간 시각을 옮겨 적는 사본. 연계 행이 살아 있는 동안은 NULL 이고 `mes_quality_if.consumed` 가 진실이다.
 재확인으로 연계 행을 다시 만들면 NULL 로 되돌린다. `docs/MES_INTERFACE.md` §6.4).

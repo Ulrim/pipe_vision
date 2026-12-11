@@ -155,6 +155,9 @@ class Inspection(Base):
     # 운영/재확인
     review_flag: Mapped[bool] = mapped_column(Boolean, default=False)
     manual_verdict: Mapped[str | None] = mapped_column(Text)
+    #: 재확인에서 '실제 불량'으로 넣을 때 작업자가 고른 불량유형(미검 입력, 2026-12-11, 0016).
+    #: 검사기 판정(defect_codes)은 건드리지 않는다 — 둘을 섞으면 오검·미검을 다시 셀 수 없다.
+    manual_defect_codes: Mapped[list[str] | None] = mapped_column(StringArray)
     mes_synced: Mapped[bool] = mapped_column(Boolean, default=False)
     #: MES 수신 확인 시각의 **사본**(2026-12-11, 0015). 평소엔 NULL — 수신 여부는 연계 행
     #: (mes_quality_if.consumed)이 말한다. 수신이 끝난 연계 행을 보관기한(MES_IF_RETENTION_DAYS)으로

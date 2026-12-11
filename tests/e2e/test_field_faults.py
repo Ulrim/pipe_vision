@@ -243,14 +243,17 @@ def test_api_crash_and_restart_loses_no_inspection(stack: Stack) -> None:
     before = stack.rows()
     spec = stack.kill("uvicorn main:app")
     assert not stack.up(stack.api)
-    # 워커는 멈추지 않고 검사를 계속하며 스풀에 모은다.
-    assert _wait(lambda: stack.spool_pending() >= 8, 30), f"스풀에 안 쌓인다(대기 {stack.spool_pending()})"
+    # 워커는 멈추지 않고 검사를 계속하며 스풀에 모은다. 런처가 API 를 몇 초 만에 다시 띄우므로(2026-12-11)
+    # '스풀에 쌓였다' 또는 'API 가 다시 떴다' 둘 중 하나가 보이면 된다.
+    assert _wait(lambda: stack.spool_pending() >= 8 or stack.up(stack.api), 30), \
+        f"스풀에 안 쌓이고 API 도 안 돌아온다(대기 {stack.spool_pending()})"
     time.sleep(8)
     # 그 사이 누가 API 를 다시 띄웠나(런처) 또는 런처가 스스로 끝났나(systemd 가 다시 띄운다) — 2번 시험이 본다.
     stack.api_supervised = stack.up(stack.api) or stack.proc.poll() is not None
     assert stack.proc.poll() is None or stack.api_supervised
     queued = stack.spool_pending()
-    assert stack.rows() == before, "API 가 죽어 있는 동안에는 DB 에 들어갈 수 없다"
+    if not stack.up(stack.api):
+        assert stack.rows() == before, "API 가 죽어 있는 동안에는 DB 에 들어갈 수 없다"
 
     if not stack.up(stack.api):
         stack.respawn(spec)
@@ -264,8 +267,6 @@ def test_api_crash_and_restart_loses_no_inspection(stack: Stack) -> None:
     assert stack.max_gap_s(since) < INTERVAL_S * 3, f"빠진 검사가 있다(가장 긴 빈틈 {stack.max_gap_s(since):.1f}초)"
 
 
-@pytest.mark.xfail(reason="결함 S-02: 런처(aivis-standalone.sh)는 워커만 지켜본다. API(또는 MES)가 죽어도 다시 띄우지 않고 "
-                          "스스로 끝나지도 않아 systemd 도 모른다 — 화면·저장이 재부팅 때까지 멈춘다(워커는 스풀에 계속 쌓음)")
 def test_api_crash_is_noticed_by_the_launcher(stack: Stack) -> None:
     if stack.api_supervised is None:
         pytest.skip("1번 시험이 먼저 돌아야 한다")
@@ -364,9 +365,6 @@ def db_disk_full_window(stack: Stack):
     return since, stack.api_queue()
 
 
-@pytest.mark.xfail(reason="결함 S-01: DB 저장이 실패하면 API 는 '저장됨(201, queued)' 으로 답하고 파일로 백업해 두는데, "
-                          "그 백업을 다시 넣는 것은 사람이 POST /inspection/retry-queue 를 불러야만 된다(자동 재처리 없음, "
-                          "화면에 표시 없음). 그동안 KPI 는 빠진 검사를 세지 않아 자동검사율·저장률이 100% 로 나온다")
 def test_results_from_a_full_db_disk_come_back_by_themselves(stack: Stack, db_disk_full_window) -> None:
     since, _ = db_disk_full_window
     try:

@@ -23,8 +23,8 @@
  *   1) 어떤 불량인지 고르고(그 검사 모드가 보는 유형만 — 길이 검사면 길이),
  *   2) **한 번 더 확인**받은 뒤 저장한다 — 양품을 불량으로 바꾸는 입력이라 잘못 누르면
  *      생산 실적·검사불량률이 틀어진다.
- * 요청 본문은 불량 건 재확인과 같다(manual_verdict). 불량 유형은 서버에 실을 자리가 없어
- * 이 화면에만 남는다(store missCodes).
+ * 요청 본문은 불량 건 재확인과 같고(manual_verdict), 고른 불량 유형은 manual_defect_codes 로
+ * 함께 보낸다(2026-12-11 — 검사기 판정 defect_codes 는 바뀌지 않는다).
  */
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -104,6 +104,8 @@ export function ReviewDialog({ result, onClose, stage, onPickOther }: ReviewDial
       manual_verdict: choice,
       review_flag: false,
       operator: result.operator ?? undefined,
+      // 미검 입력이면 고른 불량 유형도 기록에 남긴다(2026-12-11 — 종전엔 화면에만 남았다).
+      ...(enteringMiss && types.length > 0 ? { manual_defect_codes: types as DefectCode[] } : {}),
     });
   };
 
@@ -305,13 +307,6 @@ export function ReviewDialog({ result, onClose, stage, onPickOther }: ReviewDial
                 );
               })}
             </div>
-            {/* 여러 유형 중 무엇을 골랐는지는 재확인 API 에 실을 자리가 없다. 서버에 남는 것처럼
-                보이게 두지 않는다(하나뿐인 모드는 검사 모드가 곧 유형이라 해당 없음). */}
-            {typeOptions.length > 1 && (
-              <p className="mt-2 text-hmi-cap font-semibold text-gray-500" data-testid="miss-types-note">
-                고른 유형은 이 화면에만 표시됩니다 — 기록에는 &lsquo;실제 불량&rsquo;으로 남습니다.
-              </p>
-            )}
           </fieldset>
         )}
 

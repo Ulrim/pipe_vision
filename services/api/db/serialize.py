@@ -43,6 +43,7 @@ def inspection_to_schema(row: Inspection) -> InspectionResult:
         proc_time_ms=row.proc_time_ms,
         review_flag=bool(row.review_flag),
         manual_verdict=row.manual_verdict,
+        manual_defect_codes=list(row.manual_defect_codes) if row.manual_defect_codes else None,
         mes_synced=bool(row.mes_synced),
     )
 

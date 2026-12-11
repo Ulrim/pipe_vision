@@ -48,7 +48,7 @@
 | GET | `/inspection/{id}` | operator+ | 단건 조회 |
 | GET | `/inspection/{id}/images` | operator+ | 원본/결과 이미지 경로 → `InspectionImages` |
 | GET | `/inspection/{id}/images/{kind}` | operator+ | 원본/결과 이미지 **바이트** 스트리밍(`kind`=raw\|result, `image/jpeg`). 공유 볼륨 `AIVIS_IMAGES_DIR` 하위 상대경로를 traversal 안전하게 서빙. 경로 없음/파일 부재/escape 시 404 |
-| PATCH | `/inspection/{id}/review` | operator+ | NG 재확인 결과 입력(`manual_verdict`, `review_flag` 해제) |
+| PATCH | `/inspection/{id}/review` | operator+ | 재확인 결과 입력(`manual_verdict`, `review_flag` 해제). 양품 건도 받는다(미검 입력) — 이때 고른 불량유형은 `manual_defect_codes`(선택, 2026-12-11)로 남는다. 검사기 판정 `defect_codes` 는 바뀌지 않고, `manual_verdict=OK` 면 서버가 비운다 |
 
 ### 내부 호출 인증 — POST /inspection (M14)
 검사워커(vision 컨테이너) 전용 내부 엔드포인트. `require_internal` 가드:
@@ -222,6 +222,13 @@ Python(`aivis_types`)과 TS(`ts/src/index.ts`)의 필드명/타입은 1:1 일치
 
 **연계 표 정리·색인** — `MES_IF_RETENTION_DAYS`(기본 0 = 지우지 않음), `python -m mes.cli prune|ensure-indexes`.
 `docs/MES_INTERFACE.md` §6.4.
+
+### 2026-12-11 미검 입력의 불량유형
+
+- `ReviewUpdate.manual_defect_codes`(선택) · `InspectionResult.manual_defect_codes`(선택) — 작업자가 양품 건을
+  '실제 불량'으로 넣을 때 고른 유형. 생략하면 종전 값을 둔다(옛 화면 호환). 모르는 코드는 422.
+- MES 연계 행(`mes_quality_if`)에는 싣지 않는다 — MES 는 종전대로 `manual_verdict` 만 받는다.
+- DB: 마이그레이션 `0016_manual_defect_codes`(`inspection.manual_defect_codes`).
 
 ### 2026-12-11 테스터 지적 보완 (응답 필드는 추가만)
 
