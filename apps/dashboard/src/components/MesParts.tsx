@@ -71,12 +71,12 @@ export function ProgressBar({
   testid?: string;
 }): JSX.Element {
   if (pct === null || pct === undefined || !Number.isFinite(pct)) {
-    return <span className="text-slate-400">-</span>;
+    return <span className="text-slate-500">-</span>;
   }
   const width = Math.max(0, Math.min(100, pct));
   const over = pct > 100;
   return (
-    <div className="flex min-w-[7rem] items-center gap-2" data-testid={testid}>
+    <div className="flex min-w-[6rem] items-center gap-2" data-testid={testid}>
       <div
         className="h-2 flex-1 overflow-hidden rounded bg-slate-200"
         role="progressbar"
@@ -101,7 +101,7 @@ export function ProgressBar({
 export function OnTimeMark({ onTime }: { onTime: boolean | null }): JSX.Element {
   if (onTime === null) {
     return (
-      <span className="text-slate-400" title="수주에 납기가 없거나 수주 없이 출하">
+      <span className="text-slate-500" title="수주에 납기가 없거나 수주 없이 출하">
         -
       </span>
     );
@@ -182,15 +182,18 @@ export function Th({ children, right }: { children?: ReactNode; right?: boolean 
 export function Td({
   children,
   right,
+  wrap,
   testid,
 }: {
   children?: ReactNode;
   right?: boolean;
+  /** 긴 글(비고·사유) 칸 — 표 칸은 기본이 한 줄이라 이 칸만 줄바꿈을 허용한다. */
+  wrap?: boolean;
   testid?: string;
 }): JSX.Element {
   return (
     <td
-      className={`px-3 py-2 ${right ? "text-right tabular-nums" : ""}`}
+      className={`px-3 py-2 ${right ? "text-right tabular-nums" : ""} ${wrap ? "min-w-[9rem] max-w-xs whitespace-normal break-words" : ""}`}
       data-testid={testid}
     >
       {children}
@@ -210,7 +213,7 @@ export function EmptyRow({
 }): JSX.Element {
   return (
     <tr>
-      <td colSpan={colSpan} className="p-6 text-center text-slate-400" data-testid={testid}>
+      <td colSpan={colSpan} className="p-6 text-center text-slate-500" data-testid={testid}>
         {children}
       </td>
     </tr>

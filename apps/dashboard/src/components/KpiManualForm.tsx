@@ -81,7 +81,7 @@ export function KpiManualForm({
   return (
     <div className="card p-4" data-testid="kpi-manual-form">
       <h2 className="mb-1 font-semibold">수기 입력 ({period})</h2>
-      <p className="mb-3 text-xs text-slate-400">
+      <p className="mb-3 text-xs text-slate-500">
         시스템이 자동으로 알 수 없는 값입니다. 출하수량과 출하 후 부적합수량을
         넣으면 출하유출불량률(계약 성과지표)이 산출됩니다.
       </p>
@@ -95,9 +95,9 @@ export function KpiManualForm({
       >
         <Field label="Claim 건수" value={claim} onChange={setClaim}
                disabled={!editable} testId="kpi-claim" />
-        <Field label="작업공수 지수" value={workload} onChange={setWorkload}
+        <Field label="검사 작업공수 지수(구축 전=100)" value={workload} onChange={setWorkload}
                disabled={!editable} testId="kpi-workload" step="0.01" />
-        <Field label="리드타임(일)" value={lead} onChange={setLead}
+        <Field label="수주출하 리드타임(일)" value={lead} onChange={setLead}
                disabled={!editable} testId="kpi-lead" step="0.1" />
         <Field label="총 출하수량" value={shipped} onChange={setShipped}
                disabled={!editable} testId="kpi-shipped" />
@@ -114,12 +114,12 @@ export function KpiManualForm({
             {mutation.isPending ? "저장 중…" : "저장"}
           </button>
           {leakPreview && (
-            <span className="text-sm text-slate-400" data-testid="kpi-leak-preview">
+            <span className="text-sm text-slate-500" data-testid="kpi-leak-preview">
               출하유출불량률 = {leakPreview} ppm
             </span>
           )}
           {!editable && (
-            <span className="text-sm text-slate-400">
+            <span className="text-sm text-slate-500">
               수정 권한이 없습니다(품질관리자 이상).
             </span>
           )}
@@ -154,7 +154,7 @@ function Field({
 }): JSX.Element {
   return (
     <label className="block text-sm">
-      <span className="text-xs text-slate-400">{label}</span>
+      <span className="text-xs text-slate-500">{label}</span>
       <input
         type="number"
         min="0"

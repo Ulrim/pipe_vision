@@ -18,7 +18,7 @@ vi.mock("@/api/endpoints", () => ({
   startUpdate: (...a: unknown[]) => startUpdate(...a),
 }));
 
-import { UpdatePage, POLL_MS, updatePhase, fmtKoreanDate } from "./UpdatePage";
+import { UpdatePage, POLL_MS, updatePhase, fmtKoreanDate, repeatsLabel } from "./UpdatePage";
 
 /** 폴링 회귀 테스트를 빠르게 돌리기 위한 짧은 주기(운영 기본값은 POLL_MS). */
 const FAST_POLL = 15;
@@ -422,5 +422,20 @@ describe("자동 업데이트 카드 (2026-12-11)", () => {
     renderApp(<UpdatePage />);
     await screen.findByTestId("update-current");
     expect(screen.queryByTestId("auto-update")).toBeNull();
+  });
+  it("결과 제목과 같은 말인 안내는 되풀이하지 않고, 시각은 다른 화면과 같은 꼴로 적는다", async () => {
+    expect(repeatsLabel("이미 최신 버전", "이미 최신 버전입니다.")).toBe(true);
+    expect(repeatsLabel("이번에는 건너뜀", "검사 중입니다(마지막 검사 3분 전).")).toBe(false);
+    expect(repeatsLabel(undefined, "x")).toBe(false);
+    fetchUpdateInfo.mockResolvedValue({
+      ...base,
+      auto: { ...autoOn, result: "up_to_date", message: "이미 최신 버전입니다." },
+    });
+    renderApp(<UpdatePage />);
+    const last = await screen.findByTestId("auto-last");
+    expect(last).toHaveTextContent("✓ 이미 최신 버전");
+    expect(last.textContent?.match(/이미 최신 버전/g)).toHaveLength(1);
+    // "3시 30분 20초" 가 아니라 2026. 12. 04. 03:33:20 같은 24시간제 숫자 표기.
+    expect(last.textContent).toMatch(/마지막 확인 \d{4}\. \d{2}\. \d{2}\. \d{2}:\d{2}:\d{2}/);
   });
 });

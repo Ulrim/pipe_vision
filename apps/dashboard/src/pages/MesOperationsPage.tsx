@@ -70,10 +70,11 @@ export function MesOperationsPage(): JSX.Element {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-bold">공정 진행</h1>
-        <label className="flex items-center gap-2 text-sm text-slate-600">
-          작업지시
+        {/* 휴대폰: 긴 선택지 때문에 select 가 화면 폭을 넘고 "작업지시" 가 세로로 꺾였다. */}
+        <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-slate-600">
+          <span className="shrink-0">작업지시</span>
           <select
-            className="input"
+            className="input min-w-0 flex-1"
             value={woId === null ? "" : String(woId)}
             onChange={(e) => pick(e.target.value)}
             data-testid="ops-wo"
@@ -88,14 +89,14 @@ export function MesOperationsPage(): JSX.Element {
             ))}
           </select>
         </label>
-        <span className="text-xs text-slate-400">15초마다 갱신</span>
-        {wos.isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        <span className="text-xs text-slate-500">15초마다 갱신</span>
+        {wos.isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
 
       {wos.isError && <MesError what="작업지시 조회" error={wos.error} testid="ops-wo-error" />}
 
       {woId === null ? (
-        <p className="card p-6 text-center text-slate-400" data-testid="ops-hint">
+        <p className="card p-6 text-center text-slate-500" data-testid="ops-hint">
           {rows.length === 0 && wos.isSuccess
             ? "진행 중인 작업지시가 없습니다 — MES 작업지시 화면에서 먼저 등록하세요."
             : "작업지시를 고르면 공정 목록과 자재 소요가 나옵니다."}
@@ -201,7 +202,7 @@ function Operations({
     <section className="space-y-3" data-testid="ops-section">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-semibold">공정</h2>
-        {ops.isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        {ops.isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
       {msg && (
         <ResultLine ok={msg.ok} testid="ops-msg">
@@ -211,7 +212,7 @@ function Operations({
       {ops.isError ? (
         <MesError what="공정 조회" error={ops.error} testid="ops-error" />
       ) : list.length === 0 && !ops.isFetching ? (
-        <p className="card p-6 text-center text-slate-400" data-testid="ops-empty">
+        <p className="card p-6 text-center text-slate-500" data-testid="ops-empty">
           이 작업지시에는 공정이 없습니다 — MES 기준정보에서 공정·라우팅을 확인하세요.
         </p>
       ) : (
@@ -427,7 +428,7 @@ function StartForm({
         </button>
         <RowButton onClick={onCancel}>닫기</RowButton>
       </div>
-      <p className="text-xs text-slate-400">설비를 고르면 그 설비가 가동으로 바뀝니다.</p>
+      <p className="text-xs text-slate-500">설비를 고르면 그 설비가 가동으로 바뀝니다.</p>
     </form>
   );
 }
@@ -463,7 +464,7 @@ function CompleteForm({
       {op.auto ? (
         <p className="text-sm text-slate-700" data-testid={`op-complete-auto-${op.id}`}>
           검사기 집계 — 양품 {fmtNum(op.auto_good_qty ?? 0, 0)} · 불량 {fmtNum(op.auto_defect_qty ?? 0, 0)}
-          <span className="block text-xs text-slate-400">
+          <span className="block text-xs text-slate-500">
             검사 공정은 수량을 넣지 않습니다. 검사기(AIVIS)가 보낸 결과로 기록합니다.
           </span>
         </p>
@@ -560,7 +561,7 @@ function Materials({ woId }: { woId: number }): JSX.Element {
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3">
         <h2 className="font-semibold">자재 소요</h2>
         {mats.data && (
-          <span className="text-xs text-slate-400">지시수량 {fmtNum(mats.data.plan_qty, 0)} 기준</span>
+          <span className="text-xs text-slate-500">지시수량 {fmtNum(mats.data.plan_qty, 0)} 기준</span>
         )}
         {short.length > 0 && (
           <span
@@ -601,7 +602,7 @@ function Materials({ woId }: { woId: number }): JSX.Element {
                     <Td>
                       <span className="font-medium">{l.item_code}</span>
                       {l.name && <span className="text-slate-500"> — {l.name}</span>}
-                      {l.unit && <span className="text-xs text-slate-400"> ({l.unit})</span>}
+                      {l.unit && <span className="text-xs text-slate-500"> ({l.unit})</span>}
                     </Td>
                     <Td right>{fmtQty(l.qty_per)}</Td>
                     <Td right>{fmtQty(l.scrap_pct)}</Td>
@@ -614,7 +615,7 @@ function Materials({ woId }: { woId: number }): JSX.Element {
                           <span aria-hidden="true">⚠ </span>부족 {fmtQty(l.shortage)}
                         </span>
                       ) : (
-                        <span className="text-slate-400">-</span>
+                        <span className="text-slate-500">-</span>
                       )}
                     </Td>
                   </tr>
@@ -641,7 +642,7 @@ function Materials({ woId }: { woId: number }): JSX.Element {
             >
               {issue.isPending ? "투입 중…" : "자재 투입"}
             </button>
-            <span className="text-xs text-slate-400">
+            <span className="text-xs text-slate-500">
               {remaining
                 ? "BOM 기준 남은 필요량(필요 − 투입)을 한 번에 재고에서 뺍니다."
                 : "필요량을 모두 투입했습니다."}

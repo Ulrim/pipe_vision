@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchLotSummary, type LotSummary } from "@/api/endpoints";
 import { fmtNum } from "@/lib/format";
+import { defectLabel } from "@/lib/mes";
 
 /**
  * LOT 종합 판정 — 길이·표면·개수 스테이션 결과를 LOT 단위로 합친 결론.
@@ -38,6 +39,7 @@ export function LotSummaryView({ s }: { s: LotSummary }): JSX.Element {
         </ul>
       )}
       {s.stages.length > 0 && (
+        <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-left text-slate-500">
             <tr>
@@ -58,13 +60,14 @@ export function LotSummaryView({ s }: { s: LotSummary }): JSX.Element {
                   <span className="text-slate-500"> ({fmtNum(st.ng_rate_pct, 1)}%)</span>
                 </td>
                 <td className="px-2 py-1">
-                  {Object.entries(st.by_code).map(([k, n]) => `${k} ${n}`).join(", ") || "-"}
+                  {Object.entries(st.by_code).map(([k, n]) => `${defectLabel(k)}(${k}) ${n}`).join(", ") || "-"}
                 </td>
                 <td className="px-2 py-1 tabular-nums">{fmtNum(st.pending_review, 0)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

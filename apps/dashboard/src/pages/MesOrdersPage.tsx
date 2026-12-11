@@ -39,7 +39,7 @@ import {
   Th,
   useAivisItems,
 } from "@/components/MesParts";
-import { fmtDateTime, fmtNum } from "@/lib/format";
+import { fmtDateTime, fmtNum, fmtTimeShort } from "@/lib/format";
 import {
   WO_FILTERS,
   orNull,
@@ -183,7 +183,7 @@ export function MesOrdersPage(): JSX.Element {
             작업자: 시작·완료·취소만 할 수 있습니다(등록은 품질관리자 이상)
           </span>
         )}
-        {wos.isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        {wos.isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
 
       {msg && (
@@ -207,7 +207,7 @@ export function MesOrdersPage(): JSX.Element {
                   <Th>LOT</Th>
                   <Th>품목</Th>
                   <Th>수주/고객</Th>
-                  <Th right>지시수량</Th>
+                  <Th right>지시</Th>
                   <Th right>양품</Th>
                   <Th right>불량</Th>
                   <Th>진척률</Th>
@@ -229,8 +229,9 @@ export function MesOrdersPage(): JSX.Element {
                       <Td>
                         <span className="whitespace-nowrap font-medium">{wo.wo_no}</span>
                         {onInspector && (
+                          // 번호 아래 줄에 둔다 — 옆에 붙이면 이 칸이 100px 넘게 넓어져 [작업] 버튼이 밀렸다.
                           <span
-                            className="ml-1 whitespace-nowrap rounded bg-sky-100 px-1 text-xs font-semibold text-sky-900"
+                            className="mt-0.5 block w-fit whitespace-nowrap rounded bg-sky-100 px-1 text-xs font-semibold text-sky-900"
                             data-testid={`wo-on-inspector-${wo.id}`}
                           >
                             ◆ 검사기 적용 중
@@ -243,12 +244,15 @@ export function MesOrdersPage(): JSX.Element {
                       <Td>{wo.item_code}</Td>
                       <Td>
                         {wo.so_no ? (
-                          <span className="whitespace-nowrap">
+                          // 두 줄로 쌓는다 — 한 줄이면 표가 1,440px 화면도 넘겨 [작업] 버튼이 잘렸다.
+                          <span className="block leading-tight">
                             {wo.so_no}
-                            {wo.customer && <span className="text-slate-500"> / {wo.customer}</span>}
+                            {wo.customer && (
+                              <span className="block text-xs text-slate-500">{wo.customer}</span>
+                            )}
                           </span>
                         ) : (
-                          <span className="text-slate-400">수주 없음</span>
+                          <span className="text-slate-500">수주 없음</span>
                         )}
                       </Td>
                       <Td right>{fmtNum(wo.plan_qty, 0)}</Td>
@@ -261,9 +265,12 @@ export function MesOrdersPage(): JSX.Element {
                         <StatusBadge view={woStatusView(wo.status)} testid={`wo-status-${wo.id}`} />
                       </Td>
                       <Td>
-                        <span className="whitespace-nowrap tabular-nums">{fmtDateTime(wo.last_at)}</span>
+                        <span className="tabular-nums" title={fmtDateTime(wo.last_at)}>
+                          {fmtTimeShort(wo.last_at)}
+                        </span>
                       </Td>
-                      <Td>
+                      {/* 자리가 있으면 한 줄, 모자라면 버튼이 두 줄로 접힌다(표 밖으로 잘리지 않게). */}
+                      <Td wrap>
                         {open ? (
                           <div className="flex flex-wrap gap-1">
                             {wo.status === "PLANNED" && (
@@ -317,7 +324,7 @@ export function MesOrdersPage(): JSX.Element {
                             )}
                           </div>
                         ) : (
-                          <span className="text-slate-400">-</span>
+                          <span className="text-slate-500">-</span>
                         )}
                       </Td>
                     </tr>
@@ -468,7 +475,7 @@ function SalesOrderForm({ items }: { items: ItemMaster[] }): JSX.Element {
         <button type="submit" className="btn-primary" disabled={!valid || m.isPending} data-testid="so-submit">
           {m.isPending ? "등록 중…" : "수주 등록"}
         </button>
-        <span className="text-xs text-slate-400">수주번호는 자동(SO-날짜-순번)으로 붙습니다.</span>
+        <span className="text-xs text-slate-500">수주번호는 자동(SO-날짜-순번)으로 붙습니다.</span>
       </div>
       {result && <ResultLine ok={result.ok}>{result.text}</ResultLine>}
     </form>
@@ -584,7 +591,7 @@ function WorkOrderForm({ items }: { items: ItemMaster[] }): JSX.Element {
         <button type="submit" className="btn-primary" disabled={!valid || m.isPending} data-testid="wo-submit">
           {m.isPending ? "등록 중…" : "작업지시 등록"}
         </button>
-        <span className="text-xs text-slate-400">
+        <span className="text-xs text-slate-500">
           LOT 은 작업지시마다 하나입니다. 검사기에는 위 표의 “검사기에 오더 내리기” 로 넘기세요.
         </span>
       </div>
@@ -680,7 +687,7 @@ function SalesOrderList({ editable }: { editable: boolean }): JSX.Element {
                             마감
                           </RowButton>
                         ) : (
-                          <span className="text-slate-400">-</span>
+                          <span className="text-slate-500">-</span>
                         )}
                       </Td>
                     )}

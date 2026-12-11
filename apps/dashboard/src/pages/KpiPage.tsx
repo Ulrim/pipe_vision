@@ -33,11 +33,12 @@ export function KpiPage(): JSX.Element {
         <input
           type="month"
           className="input"
+          aria-label="대상 월"
           value={period}
           onChange={(e) => setPeriod(e.target.value)}
           data-testid="kpi-period"
         />
-        {isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        {isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
 
       {isError && (
@@ -82,13 +83,13 @@ export function KpiPage(): JSX.Element {
             <Stat k="MES 연계" v={fmtNum(data.mes_synced_count, 0)} />
             <Stat k="MES 수신 확인" v={fmtNum(data.mes_consumed_count, 0)} />
             <Stat k="연계 방식" v={mesModeLabel(data.mes_mode)} />
-            <Stat k="평균 처리(ms)" v={fmtNum(data.avg_proc_time_ms, 1)} />
+            <Stat k="평균 처리속도(ms)" v={fmtNum(data.avg_proc_time_ms, 1)} />
           </StatGroup>
           <StatGroup title="수기 입력 항목">
-            <Stat k="Claim" v={fmtNum(data.claim_count, 0)} />
-            <Stat k="Claim 연 누계" v={fmtNum(data.claim_count_ytd, 0)} />
-            <Stat k="작업공수지수" v={fmtNum(data.workload_index, 2)} />
-            <Stat k="리드타임(일)" v={fmtNum(data.lead_time_days, 1)} />
+            <Stat k="Claim 건수(이 달)" v={fmtNum(data.claim_count, 0)} />
+            <Stat k="Claim 건수(연 누계)" v={fmtNum(data.claim_count_ytd, 0)} />
+            <Stat k="검사 작업공수 지수(구축 전=100)" v={fmtNum(data.workload_index, 2)} />
+            <Stat k="수주출하 리드타임(일)" v={fmtNum(data.lead_time_days, 1)} />
             <Stat k="총 출하수량" v={fmtNum(data.shipped_qty, 0)} />
             <Stat k="출하유출 부적합" v={fmtNum(data.leak_defect_qty, 0)} />
             <Stat k="출하유출불량률(ppm)" v={fmtNum(data.shipment_leak_ppm, 1)} />
@@ -109,8 +110,8 @@ function StatGroup({
   children: React.ReactNode;
 }): JSX.Element {
   return (
-    <section className="mb-3 last:mb-0">
-      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+    <section className="mb-4 last:mb-0">
+      <h3 className="mb-1 border-b border-slate-100 pb-1 text-xs font-semibold tracking-wide text-slate-600">
         {title}
       </h3>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm md:grid-cols-4">
@@ -123,7 +124,7 @@ function StatGroup({
 function Stat({ k, v }: { k: string; v: React.ReactNode }): JSX.Element {
   return (
     <div>
-      <dt className="text-xs text-slate-400">{k}</dt>
+      <dt className="text-xs text-slate-500">{k}</dt>
       <dd className="text-lg font-semibold tabular-nums">{v}</dd>
     </div>
   );

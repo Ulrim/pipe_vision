@@ -228,7 +228,7 @@ describe("현재 검사 오더 (발주 기반 전환)", () => {
         item_code: "HP12", lot: "LOT-9", work_order: null,
       });
     });
-    expect(await screen.findByTestId("order-msg")).toHaveTextContent("적용됨");
+    expect(await screen.findByTestId("order-msg")).toHaveTextContent("적용했습니다");
   });
 
   it("해제 클릭 → clearActiveOrder 호출", async () => {

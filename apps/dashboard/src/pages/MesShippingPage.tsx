@@ -123,7 +123,7 @@ function MonthlyKpiCard({ period, editable }: { period: string; editable: boolea
     <section className="card p-4" data-testid="mes-kpi">
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <h2 className="font-semibold">월 출하 KPI ({period})</h2>
-        {kpi.isFetching && <span className="text-sm text-slate-400">불러오는 중…</span>}
+        {kpi.isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
         {editable && (
           <button
             type="button"
@@ -160,7 +160,7 @@ function MonthlyKpiCard({ period, editable }: { period: string; editable: boolea
       ) : null}
 
       {editable && (
-        <p className="mt-3 text-xs text-slate-400">
+        <p className="mt-3 text-xs text-slate-500">
           “AIVIS KPI 에 반영” 은 이 달 AIVIS KPI 수기 입력의 Claim·리드타임·출하수량·출하유출
           부적합 네 칸을 위 값으로 바꿉니다. 작업공수·비고는 건드리지 않습니다.
           {k && k.lead_time_days === null && " 이 달은 리드타임 표본이 없어 리드타임 칸이 비워집니다."}
@@ -190,11 +190,11 @@ function Stat({
 }): JSX.Element {
   return (
     <div>
-      <dt className="text-xs text-slate-400">{k}</dt>
+      <dt className="text-xs text-slate-500">{k}</dt>
       <dd className="text-lg font-semibold tabular-nums" data-testid={testid}>
         {v}
       </dd>
-      {sub && <dd className="text-xs text-slate-400">{sub}</dd>}
+      {sub && <dd className="text-xs text-slate-500">{sub}</dd>}
     </div>
   );
 }
@@ -248,7 +248,7 @@ function ShipmentSection({
                   <Td>
                     <span className="whitespace-nowrap tabular-nums">{s.ship_date}</span>
                   </Td>
-                  <Td>{s.so_no ?? <span className="text-slate-400">-</span>}</Td>
+                  <Td>{s.so_no ?? <span className="text-slate-500">-</span>}</Td>
                   <Td>{s.customer}</Td>
                   <Td>{s.item_code}</Td>
                   <Td>{s.lot ?? "-"}</Td>
@@ -257,7 +257,7 @@ function ShipmentSection({
                   <Td testid={`ship-ontime-${s.id}`}>
                     <OnTimeMark onTime={s.on_time} />
                   </Td>
-                  <Td>{s.note ?? ""}</Td>
+                  <Td wrap>{s.note ?? ""}</Td>
                 </tr>
               ))}
               {rows.length === 0 && !q.isFetching && (
@@ -383,7 +383,7 @@ function ShipmentForm({ items }: { items: ItemMaster[] }): JSX.Element {
         <button type="submit" className="btn-primary" disabled={!valid || m.isPending} data-testid="ship-submit">
           {m.isPending ? "등록 중…" : "출하 등록"}
         </button>
-        <span className="text-xs text-slate-400">
+        <span className="text-xs text-slate-500">
           수주를 고르면 리드타임(수주일→출하일)과 납기 준수가 계산됩니다.
         </span>
       </div>
@@ -480,7 +480,7 @@ function ClaimSection({ editable, items }: { editable: boolean; items: ItemMaste
                   <Td right>{fmtNum(c.defect_qty, 0)}</Td>
                   <Td>{defectLabel(c.defect_type)}</Td>
                   <Td>
-                    <span className="block max-w-xs break-words">{c.description ?? ""}</span>
+                    <span className="block min-w-[10rem] max-w-xs whitespace-normal break-words">{c.description ?? ""}</span>
                   </Td>
                   <Td>
                     <StatusBadge view={claimStatusView(c.status)} />
@@ -498,7 +498,7 @@ function ClaimSection({ editable, items }: { editable: boolean; items: ItemMaste
                           종결
                         </button>
                       ) : (
-                        <span className="text-slate-400">-</span>
+                        <span className="text-slate-500">-</span>
                       )}
                     </Td>
                   )}
@@ -613,7 +613,7 @@ function ClaimForm({ items }: { items: ItemMaster[] }): JSX.Element {
         <button type="submit" className="btn-primary" disabled={!valid || m.isPending} data-testid="claim-submit">
           {m.isPending ? "등록 중…" : "클레임 등록"}
         </button>
-        <span className="text-xs text-slate-400">
+        <span className="text-xs text-slate-500">
           부적합 수량은 발생일이 속한 달의 출하유출불량률(ppm) 분자가 됩니다.
         </span>
       </div>

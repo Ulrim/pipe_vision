@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import type { UpdateAuto, UpdateInfo, UpdateRemote } from "@/api/endpoints";
 import { checkUpdate, fetchUpdateInfo, setUpdateAuto, startUpdate } from "@/api/endpoints";
 import { useAuthStore } from "@/store/auth";
+import { fmtDateTime } from "@/lib/format";
 
 /** 진행 상태 폴링 주기(ms). 업데이트는 수 분 걸리므로 3초면 충분하다. */
 export const POLL_MS = 3000;
@@ -146,7 +147,7 @@ export function UpdatePage({ pollMs = POLL_MS }: { pollMs?: number } = {}): JSX.
       <div className="card p-4" data-testid="update-current">
         <div className="label">지금 사용 중인 프로그램</div>
         {info.isLoading && !data ? (
-          <p className="text-slate-400">불러오는 중…</p>
+          <p className="text-slate-500">불러오는 중…</p>
         ) : current ? (
           <>
             <div className="text-2xl font-bold" data-testid="current-date">
@@ -155,13 +156,13 @@ export function UpdatePage({ pollMs = POLL_MS }: { pollMs?: number } = {}): JSX.
             <p className="mt-1 text-sm text-slate-600" data-testid="current-subject">
               {current.subject ?? "설명 없음"}
             </p>
-            <p className="mt-2 text-xs text-slate-400" data-testid="current-detail">
+            <p className="mt-2 text-xs text-slate-500" data-testid="current-detail">
               버전 코드 {current.commit ?? "-"}
               {current.branch ? ` · 배포 채널 ${current.branch}` : ""}
             </p>
           </>
         ) : (
-          <p className="text-slate-400">버전 정보를 확인할 수 없습니다.</p>
+          <p className="text-slate-500">버전 정보를 확인할 수 없습니다.</p>
         )}
 
         {data && !available && (
@@ -488,7 +489,15 @@ export const AUTO_RESULT_LABEL: Record<string, { text: string; tone: "ok" | "war
 
 function fmtEpoch(sec: number | null | undefined): string {
   if (!sec) return "-";
-  return new Date(sec * 1000).toLocaleString("ko-KR", { hour12: false });
+  // 다른 화면과 같은 꼴(2026. 12. 11. 03:30:20). 브라우저에 맡기면 "3시 30분 20초" 로도 찍혔다.
+  return fmtDateTime(new Date(sec * 1000).toISOString());
+}
+
+/** 결과 제목과 같은 말을 되풀이하는 안내인가("이미 최신 버전" · "이미 최신 버전입니다."). */
+export function repeatsLabel(label: string | undefined, message: string | null | undefined): boolean {
+  if (!label || !message) return false;
+  const norm = (t: string) => t.replace(/입니다|[\s.·—-]/g, "");
+  return norm(message) === norm(label);
 }
 
 /**
@@ -517,6 +526,7 @@ export function AutoUpdateCard({
           className={`rounded px-2 py-0.5 text-xs font-bold ${auto.enabled ? "bg-ok-bg text-ok-fg" : "bg-slate-200 text-slate-700"}`}
           data-testid="auto-state"
         >
+          <span aria-hidden="true">{auto.enabled ? "● " : "○ "}</span>
           {auto.enabled ? "켜짐" : "꺼짐"}
         </span>
         <button
@@ -526,7 +536,7 @@ export function AutoUpdateCard({
           disabled={busy || auto.locked_off}
           onClick={() => onToggle(!auto.enabled)}
         >
-          {auto.enabled ? "끄기" : "켜기"}
+          {auto.enabled ? "자동 업데이트 끄기" : "자동 업데이트 켜기"}
         </button>
       </div>
       <p className="text-sm text-slate-600">
@@ -546,11 +556,15 @@ export function AutoUpdateCard({
       )}
       {auto.last_run_at ? (
         <div className={`rounded-md p-3 text-sm ${tone}`} data-testid="auto-last">
-          <b>{label?.text ?? auto.result}</b> · {fmtEpoch(auto.last_run_at)}
-          {auto.message && <div className="mt-1">{auto.message}</div>}
-          {auto.last_applied_at && (
-            <div className="mt-1 text-xs opacity-80">마지막으로 새 버전을 적용한 때: {fmtEpoch(auto.last_applied_at)}</div>
-          )}
+          <div className="font-bold">
+            <span aria-hidden="true">{label?.tone === "ng" ? "✕ " : label?.tone === "warn" ? "⚠ " : "✓ "}</span>
+            {label?.text ?? auto.result}
+          </div>
+          {auto.message && !repeatsLabel(label?.text, auto.message) && <div className="mt-1">{auto.message}</div>}
+          <div className="mt-1 text-xs tabular-nums opacity-80">
+            마지막 확인 {fmtEpoch(auto.last_run_at)}
+            {auto.last_applied_at ? ` · 마지막으로 새 버전을 적용한 때 ${fmtEpoch(auto.last_applied_at)}` : ""}
+          </div>
         </div>
       ) : (
         <p className="text-sm text-slate-500" data-testid="auto-never">아직 자동 업데이트가 실행된 적이 없습니다.</p>

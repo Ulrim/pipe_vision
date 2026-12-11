@@ -15,12 +15,32 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
+@layer base {
+  /* 표 칸은 줄바꿈하지 않는다. 좁은 화면(휴대폰)에서 "불량유형" 이 한 글자씩 세로로
+     꺾이고 날짜·고객명이 두세 줄로 쪼개졌다 — 표는 감싼 상자 안에서 가로로 민다.
+     긴 글(비고·내용·오류)은 그 칸에만 whitespace-normal 을 준다. */
+  th,
+  td {
+    white-space: nowrap;
+  }
+  /* 키보드로 옮겨 다닐 때 지금 어디 있는지 보이게(마우스 클릭에는 안 뜬다). */
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible,
+  [role="button"]:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #0f4c81;
+    outline-offset: 2px;
+  }
+}
+
 @layer components {
   .card {
     @apply rounded-lg border border-slate-200 bg-white shadow-sm;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium transition disabled:opacity-50;
+    /* whitespace-nowrap: 좁은 화면에서 "CSV 다운로/드" 처럼 버튼 글자가 꺾였다. */
+    @apply inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
     @apply btn bg-brand text-white hover:bg-brand/90;
@@ -29,7 +49,8 @@ body {
     @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50;
   }
   .input {
-    @apply rounded-md border border-slate-300 px-2 py-1.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand;
+    /* max-w-full: 긴 선택지를 가진 select 가 휴대폰 폭을 넘겨 화면이 가로로 밀렸다. */
+    @apply max-w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand disabled:bg-slate-100 disabled:text-slate-500;
   }
   .label {
     @apply mb-1 block text-xs font-medium text-slate-500;

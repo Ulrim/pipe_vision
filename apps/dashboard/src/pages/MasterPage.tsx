@@ -43,10 +43,10 @@ export function MasterPage(): JSX.Element {
         <h1 className="text-xl font-bold">기준정보 관리</h1>
         {!editable && (
           <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
-            읽기 전용 (quality+ 권한 필요)
+            읽기 전용 (품질관리자 이상만 수정)
           </span>
         )}
-        {isFetching && <span className="text-sm text-slate-400">로딩…</span>}
+        {isFetching && <span className="text-sm text-slate-500">불러오는 중…</span>}
       </div>
 
       <ActiveOrderCard items={items} editable={editable} />
@@ -55,26 +55,29 @@ export function MasterPage(): JSX.Element {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-slate-500">
             <tr>
-              <Th>품목</Th><Th>품목명</Th><Th>기준길이</Th><Th>공차(+/−)</Th>
-              <Th>개수</Th><Th>외경(mm)</Th>
-              <Th>px→mm</Th><Th>유분기</Th><Th>변색</Th><Th>스크래치</Th>
-              <Th>ver</Th><Th>{"수정"}</Th>
+              <Th>품목</Th><Th>품목명</Th><Th right>기준길이(mm)</Th><Th right>공차(mm)</Th>
+              <Th right>다발 개수</Th><Th right>외경(mm)</Th>
+              <Th right title="사진 1화소가 몇 mm 인지(길이 환산 계수)">화소당 mm</Th>
+              <Th right title="표면 점수가 이 값을 넘으면 불량(0~1)">유분기 기준</Th>
+              <Th right title="표면 점수가 이 값을 넘으면 불량(0~1)">변색 기준</Th>
+              <Th right title="표면 점수가 이 값을 넘으면 불량(0~1)">스크래치 기준</Th>
+              <Th title="수정할 때마다 1씩 오른다">변경 차수</Th><Th>{"수정"}</Th>
             </tr>
           </thead>
           <tbody>
             {items.map((it) => (
               <tr key={it.item_code} className="border-t border-slate-100">
-                <Td>{it.item_code}</Td>
+                <Td><span className="font-medium">{it.item_code}</span></Td>
                 <Td>{it.item_name}</Td>
-                <Td>{fmtNum(it.ref_length_mm, 3)}</Td>
-                <Td>+{fmtNum(it.tol_plus_mm, 3)} / −{fmtNum(it.tol_minus_mm, 3)}</Td>
-                <Td testid={`count-${it.item_code}`}>{fmtNum(it.expected_count, 0)}</Td>
-                <Td testid={`od-${it.item_code}`}>{fmtNum(it.outer_diameter_mm, 2)}</Td>
-                <Td>{fmtNum(it.px_to_mm_scale, 6)}</Td>
-                <Td>{fmtNum(it.oil_threshold, 4)}</Td>
-                <Td>{fmtNum(it.discolor_threshold, 4)}</Td>
-                <Td>{fmtNum(it.scratch_threshold, 4)}</Td>
-                <Td><span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">v{it.version}</span></Td>
+                <Td right>{fmtNum(it.ref_length_mm, 3)}</Td>
+                <Td right>+{fmtNum(it.tol_plus_mm, 3)} / −{fmtNum(it.tol_minus_mm, 3)}</Td>
+                <Td right testid={`count-${it.item_code}`}>{fmtNum(it.expected_count, 0)}</Td>
+                <Td right testid={`od-${it.item_code}`}>{fmtNum(it.outer_diameter_mm, 2)}</Td>
+                <Td right>{fmtNum(it.px_to_mm_scale, 6)}</Td>
+                <Td right>{fmtNum(it.oil_threshold, 4)}</Td>
+                <Td right>{fmtNum(it.discolor_threshold, 4)}</Td>
+                <Td right>{fmtNum(it.scratch_threshold, 4)}</Td>
+                <Td><span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{it.version}차</span></Td>
                 <Td>
                   <button type="button" className="btn-ghost"
                     disabled={!editable} onClick={() => setEdit(it)}
@@ -85,7 +88,7 @@ export function MasterPage(): JSX.Element {
               </tr>
             ))}
             {items.length === 0 && !isFetching && (
-              <tr><td colSpan={12} className="p-6 text-center text-slate-400">품목 없음</td></tr>
+              <tr><td colSpan={12} className="p-6 text-center text-slate-500">등록된 품목이 없습니다.</td></tr>
             )}
           </tbody>
         </table>
@@ -151,7 +154,7 @@ function ActiveOrderCard({
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["active-order"] });
-      setMsg("적용됨 — 워커가 15초 내 자동 전환합니다.");
+      setMsg("적용했습니다 — 검사기가 15초 안에 이 오더로 바뀝니다.");
     },
     onError: (e) => {
       const err = e as ApiError | Error;
@@ -167,7 +170,7 @@ function ActiveOrderCard({
     mutationFn: clearActiveOrder,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["active-order"] });
-      setMsg("오더 해제됨 — 워커는 마지막 품목으로 계속 검사합니다.");
+      setMsg("오더를 해제했습니다 — 검사기는 마지막 품목으로 계속 검사합니다.");
     },
     onError: (e) => setMsg(`해제 실패: ${(e as Error).message}`),
   });
@@ -177,7 +180,7 @@ function ActiveOrderCard({
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="text-base font-bold">현재 검사 오더</h2>
         {isLoading ? (
-          <span className="text-sm text-slate-400">로딩…</span>
+          <span className="text-sm text-slate-500">불러오는 중…</span>
         ) : active ? (
           <span
             className="rounded bg-ok-bg px-2 py-0.5 text-sm font-semibold text-ok-fg"
@@ -190,14 +193,14 @@ function ActiveOrderCard({
           </span>
         ) : (
           <span className="text-sm text-slate-500" data-testid="active-order-empty">
-            오더 미설정 — 워커는 기본(환경설정) 품목으로 검사 중
+            오더 미설정 — 검사기는 기본(설치 때 정한) 품목으로 검사 중
           </span>
         )}
       </div>
 
       <p className="mb-3 text-xs text-slate-500">
-        발주가 바뀌면 여기서 품목과 LOT을 지정하세요. 워커가 15초 내 자동
-        전환합니다(재시작 불필요). 길이·공차·개수·배치방향은 품목 기준정보를
+        발주가 바뀌면 여기서 품목과 LOT을 지정하세요. 검사기가 15초 안에 자동으로
+        바뀝니다(다시 켤 필요 없음). 길이·공차·개수·배치방향은 품목 기준정보를
         따릅니다.
       </p>
 
@@ -252,7 +255,7 @@ function ActiveOrderCard({
           빠집니다. 생산을 시작하면 LOT 을 바꾸세요.
         </div>
       ) : (
-        <p className="mt-2 text-xs text-slate-400">
+        <p className="mt-2 text-xs text-slate-500">
           학습 데이터 수집(결함 시료 촬영)은 LOT 을 <code>TRAIN-</code> 으로 시작하세요 —
           KPI·통계·MES 에서 빠집니다.
         </p>
@@ -272,10 +275,10 @@ const NUM_FIELDS: { key: keyof ItemMasterUpdate; label: string }[] = [
   { key: "tol_plus_mm", label: "공차 +(mm)" },
   { key: "tol_minus_mm", label: "공차 −(mm)" },
   { key: "outer_diameter_mm", label: "외경(mm, 비우면 없음)" },
-  { key: "px_to_mm_scale", label: "px→mm 보정계수" },
-  { key: "oil_threshold", label: "유분기 임계(0~1)" },
-  { key: "discolor_threshold", label: "변색 임계(0~1)" },
-  { key: "scratch_threshold", label: "스크래치 임계(0~1)" },
+  { key: "px_to_mm_scale", label: "화소당 mm (px→mm 보정계수)" },
+  { key: "oil_threshold", label: "유분기 기준(0~1)" },
+  { key: "discolor_threshold", label: "변색 기준(0~1)" },
+  { key: "scratch_threshold", label: "스크래치 기준(0~1)" },
 ];
 
 function ItemEditForm({
@@ -323,7 +326,7 @@ function ItemEditForm({
       try {
         body.capture_recipe = JSON.parse(recipe);
       } catch {
-        setRecipeErr("촬영 레시피 JSON 형식 오류");
+        setRecipeErr("촬영 레시피 형식이 맞지 않습니다(JSON) — 따옴표·쉼표·괄호를 확인하세요.");
         return;
       }
     } else {
@@ -341,7 +344,7 @@ function ItemEditForm({
           <h2 className="text-lg font-bold">
             {item.item_code} 기준정보 수정
             <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs">
-              현재 v{item.version} → 저장 시 v{item.version + 1}
+              지금 {item.version}차 → 저장하면 {item.version + 1}차
             </span>
           </h2>
         </div>
@@ -354,7 +357,7 @@ function ItemEditForm({
           </div>
           <div>
             <span className="label" title="한 프레임(오더)당 튜브 개수. 1=단일, N=다중 검사">
-              개수(오더당 튜브)
+              다발 개수(사진 한 장의 튜브 수)
             </span>
             <input type="number" step="1" min="1" max={MAX_EXPECTED_COUNT}
               className="input w-full"
@@ -446,20 +449,20 @@ function CalibrationSection({
 
   return (
     <div className="mt-4 rounded border border-slate-200 p-3" data-testid="calib-section">
-      <h3 className="mb-1 text-sm font-semibold">캘리브레이션</h3>
+      <h3 className="mb-1 text-sm font-semibold">길이 보정(캘리브레이션)</h3>
       <p className="mb-2 text-xs text-slate-500">
-        기준 길이를 아는 파이프를 검사한 뒤, 시스템 측정값과 실제값을 입력하면
-        px→mm 계수가 자동 보정됩니다.
+        길이를 아는 파이프를 검사한 뒤, 검사기가 잰 값과 실제 값(캘리퍼 등)을 넣으면
+        화소당 mm 계수가 자동으로 맞춰집니다.
       </p>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <span className="label">측정값(measured_mm)</span>
+          <span className="label">검사기가 잰 값(mm)</span>
           <input type="number" step="any" min="0" className="input w-full"
             value={measured} onChange={(e) => setMeasured(e.target.value)}
             data-testid="calib-measured" />
         </div>
         <div>
-          <span className="label">실제값(actual_mm)</span>
+          <span className="label">실제 값(mm)</span>
           <input type="number" step="any" min="0" className="input w-full"
             value={actual} onChange={(e) => setActual(e.target.value)}
             data-testid="calib-actual" />
@@ -474,7 +477,7 @@ function CalibrationSection({
 
       {after !== null && (
         <div className="mt-2 rounded bg-ok-bg p-2 text-xs text-ok-fg" data-testid="calib-result">
-          보정 완료: {fmtNum(before, 6)} → {fmtNum(after, 6)} (v{item.version})
+          보정 완료: {fmtNum(before, 6)} → {fmtNum(after, 6)} ({item.version}차)
         </div>
       )}
 
@@ -495,17 +498,28 @@ function CalibrationSection({
   );
 }
 
-function Th({ children }: { children: React.ReactNode }): JSX.Element {
-  return <th className="px-3 py-2 font-medium">{children}</th>;
+function Th({
+  children, right, title,
+}: {
+  children: React.ReactNode;
+  right?: boolean;
+  title?: string;
+}): JSX.Element {
+  return (
+    <th className={`px-3 py-2 font-medium ${right ? "text-right" : ""}`} title={title}>
+      {children}
+    </th>
+  );
 }
 function Td({
-  children, testid,
+  children, testid, right,
 }: {
   children: React.ReactNode;
   testid?: string;
+  right?: boolean;
 }): JSX.Element {
   return (
-    <td className="px-3 py-2 tabular-nums" data-testid={testid}>
+    <td className={`px-3 py-2 tabular-nums ${right ? "text-right" : ""}`} data-testid={testid}>
       {children}
     </td>
   );

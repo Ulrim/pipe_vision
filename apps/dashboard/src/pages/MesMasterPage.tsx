@@ -107,7 +107,7 @@ function ActiveMark({ active }: { active: boolean }): JSX.Element {
       <span aria-hidden="true">✓ </span>사용
     </span>
   ) : (
-    <span className="whitespace-nowrap text-slate-400">
+    <span className="whitespace-nowrap text-slate-500">
       <span aria-hidden="true">— </span>사용 중지
     </span>
   );
@@ -148,7 +148,7 @@ function ItemsTab({ editable }: { editable: boolean }): JSX.Element {
                 {rows.map((it) => (
                   <tr
                     key={it.item_code}
-                    className={`border-t border-slate-100 ${it.active ? "" : "text-slate-400"}`}
+                    className={`border-t border-slate-100 ${it.active ? "" : "text-slate-500"}`}
                     data-testid={`item-row-${it.item_code}`}
                   >
                     <Td>
@@ -158,7 +158,7 @@ function ItemsTab({ editable }: { editable: boolean }): JSX.Element {
                     <Td>{itemTypeLabel(it.item_type)}</Td>
                     <Td>{it.unit}</Td>
                     <Td right>{fmtQty(it.safety_stock)}</Td>
-                    <Td>{it.spec ?? "-"}</Td>
+                    <Td wrap>{it.spec ?? "-"}</Td>
                     <Td>
                       <ActiveMark active={it.active} />
                     </Td>
@@ -327,7 +327,7 @@ function ItemForm({
             수정 닫기
           </button>
         )}
-        <span className="text-xs text-slate-400">안전재고보다 적으면 재고 화면에 경고가 뜹니다.</span>
+        <span className="text-xs text-slate-500">안전재고보다 적으면 재고 화면에 경고가 뜹니다.</span>
       </div>
       {result && (
         <ResultLine ok={result.ok} testid="item-result">
@@ -368,14 +368,14 @@ function BomSection({
     <section className="card" data-testid="bom-section">
       <h2 className="border-b border-slate-100 px-4 py-3 font-semibold">
         BOM — {parent}
-        <span className="ml-2 text-xs font-normal text-slate-400">제품 1개당 소요량</span>
+        <span className="ml-2 text-xs font-normal text-slate-500">제품 1개당 소요량</span>
       </h2>
       {bom.isError ? (
         <div className="p-4">
           <MesError what="BOM 조회" error={bom.error} testid="bom-error" />
         </div>
       ) : bom.data === undefined ? (
-        <p className="p-4 text-sm text-slate-400">불러오는 중…</p>
+        <p className="p-4 text-sm text-slate-500">불러오는 중…</p>
       ) : (
         <BomEditor
           // 서버 값이 새로 오면(저장 뒤·제품 바꿈) 그 값으로 다시 시작한다.
@@ -550,7 +550,7 @@ function BomEditor({
                   </Td>
                   <Td right>{l.qty_per}</Td>
                   <Td right>{l.scrap_pct}</Td>
-                  <Td>{l.note || "-"}</Td>
+                  <Td wrap>{l.note || "-"}</Td>
                 </tr>
               ),
             )}
@@ -589,7 +589,7 @@ function BomEditor({
             >
               {m.isPending ? "저장 중…" : "BOM 저장"}
             </button>
-            <span className="text-xs text-slate-400">
+            <span className="text-xs text-slate-500">
               저장하면 이 제품의 BOM 전체가 지금 보이는 줄로 바뀝니다(줄이 없으면 삭제).
             </span>
           </div>
@@ -656,7 +656,7 @@ function RoutingTab({ editable }: { editable: boolean }): JSX.Element {
                 {rows.map((p) => (
                   <tr
                     key={p.code}
-                    className={`border-t border-slate-100 ${p.active ? "" : "text-slate-400"}`}
+                    className={`border-t border-slate-100 ${p.active ? "" : "text-slate-500"}`}
                     data-testid={`proc-row-${p.code}`}
                   >
                     <Td right>{p.seq}</Td>
@@ -843,7 +843,7 @@ function RoutingSection({
       </div>
     );
   }
-  if (routing.data === undefined) return <p className="p-4 text-sm text-slate-400">불러오는 중…</p>;
+  if (routing.data === undefined) return <p className="p-4 text-sm text-slate-500">불러오는 중…</p>;
   return (
     <RoutingEditor
       key={`${itemCode}-${routing.dataUpdatedAt}`}
@@ -1072,7 +1072,7 @@ function RoutingEditor({
             >
               {m.isPending ? "저장 중…" : "라우팅 저장"}
             </button>
-            <span className="text-xs text-slate-400">
+            <span className="text-xs text-slate-500">
               순서 번호는 저장할 때 10, 20, … 으로 다시 매깁니다. 공정을 모두 지우고 저장하면{" "}
               {isDefault ? "공통" : "전용"} 라우팅을 삭제합니다. 이미 만든 작업지시의 공정은 바뀌지 않습니다.
             </span>
@@ -1122,7 +1122,7 @@ function EquipmentTab({ editable }: { editable: boolean }): JSX.Element {
                 {rows.map((e) => (
                   <tr
                     key={e.code}
-                    className={`border-t border-slate-100 ${e.active ? "" : "text-slate-400"}`}
+                    className={`border-t border-slate-100 ${e.active ? "" : "text-slate-500"}`}
                     data-testid={`eq-row-${e.code}`}
                   >
                     <Td>
@@ -1130,7 +1130,7 @@ function EquipmentTab({ editable }: { editable: boolean }): JSX.Element {
                     </Td>
                     <Td>{e.name}</Td>
                     <Td>{e.process_code ? (procName.get(e.process_code) ?? e.process_code) : "-"}</Td>
-                    <Td>{e.note ?? "-"}</Td>
+                    <Td wrap>{e.note ?? "-"}</Td>
                     <Td>
                       <ActiveMark active={e.active} />
                     </Td>
@@ -1161,7 +1161,7 @@ function EquipmentTab({ editable }: { editable: boolean }): JSX.Element {
           onDone={() => setEditing(null)}
         />
       )}
-      <p className="text-xs text-slate-400">
+      <p className="text-xs text-slate-500">
         설비의 현재 상태(가동·대기·고장·점검)와 가동률은 메뉴의 MES 설비가동 화면에서 봅니다.
       </p>
     </>

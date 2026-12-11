@@ -54,7 +54,7 @@ export function MesLinkPage(): JSX.Element {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-bold">검사기 → MES 수신 상태</h1>
-        <span className="text-xs text-slate-400">5초마다 갱신</span>
+        <span className="text-xs text-slate-500">5초마다 갱신</span>
         {editable && (
           <button
             type="button"
@@ -90,7 +90,7 @@ export function MesLinkPage(): JSX.Element {
       ) : s ? (
         <StatusPanel s={s} />
       ) : (
-        <p className="text-sm text-slate-400">불러오는 중…</p>
+        <p className="text-sm text-slate-500">불러오는 중…</p>
       )}
 
       {s && <RunsTable runs={s.runs} />}
@@ -123,13 +123,13 @@ function StatusPanel({ s }: { s: IntakeStatus }): JSX.Element {
             </>
           )}
           <p className="mt-1 text-xs text-slate-500">
-            REST 수신 토큰: {s.rest_token_required ? "필요" : "불필요(내부 호출)"}
+            외부(REST) 수신 인증: {s.rest_token_required ? "토큰 필요" : "쓰지 않음(같은 장비 안에서 가져옴)"}
           </p>
         </Tile>
 
-        <Tile label="폴러" testid="link-poller">
+        <Tile label="자동 가져오기" testid="link-poller">
           {!s.table_enabled ? (
-            <span className="text-slate-400">사용 안 함</span>
+            <span className="text-slate-500">사용 안 함</span>
           ) : s.poller_running ? (
             <StatusBadge view={{ symbol: "▶", text: "동작 중", tone: "ok" }} />
           ) : (
@@ -159,7 +159,7 @@ function StatusPanel({ s }: { s: IntakeStatus }): JSX.Element {
           {stale ? (
             <p className="mt-1 text-xs font-semibold" data-testid="pending-warn">
               쌓여 있는데 마지막 가져오기가 {fmtNum(s.poll_interval_s * 2, 0)}초보다 오래됐습니다 —
-              MES 폴러가 멈췄는지 확인하세요.
+              MES 의 자동 가져오기가 멈췄는지 확인하세요.
             </p>
           ) : (
             <p className="mt-1 text-xs text-slate-500">
@@ -239,12 +239,12 @@ function RunsTable({ runs }: { runs: IntakeStatus["runs"] }): JSX.Element {
                 <Td right>{fmtNum(r.updated, 0)}</Td>
                 <Td>
                   {r.error ? (
-                    <span className="break-all text-ng-fg">
+                    <span className="block min-w-[12rem] max-w-md whitespace-normal break-all text-ng-fg">
                       <span aria-hidden="true">✕ </span>
                       {r.error}
                     </span>
                   ) : (
-                    <span className="text-slate-400">-</span>
+                    <span className="text-slate-500">-</span>
                   )}
                 </Td>
               </tr>
@@ -281,7 +281,7 @@ function QualityTable(): JSX.Element {
   return (
     <section className="card">
       <h2 className="border-b border-slate-100 px-4 py-3 font-semibold">
-        최근 받은 품질이력 <span className="text-xs font-normal text-slate-400">(최근 {QUALITY_LIMIT}건)</span>
+        최근 받은 품질이력 <span className="text-xs font-normal text-slate-500">(최근 {QUALITY_LIMIT}건)</span>
       </h2>
       {q.isError ? (
         <div className="p-4">
@@ -312,7 +312,7 @@ function QualityTable(): JSX.Element {
                   <Td>
                     <span className="whitespace-nowrap">{r.lot}</span>
                   </Td>
-                  <Td>{r.work_order ?? <span className="text-slate-400">-</span>}</Td>
+                  <Td>{r.work_order ?? <span className="text-slate-500">-</span>}</Td>
                   <Td>
                     <span className="whitespace-nowrap">{stageLabel(r.inspection_stage)}</span>
                   </Td>
@@ -326,7 +326,7 @@ function QualityTable(): JSX.Element {
                     {r.manual_verdict ? (
                       <VerdictBadge verdict={r.manual_verdict} />
                     ) : (
-                      <span className="text-slate-400">-</span>
+                      <span className="text-slate-500">-</span>
                     )}
                   </Td>
                   <Td>
