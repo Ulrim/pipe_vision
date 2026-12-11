@@ -29,6 +29,7 @@ function resetStore() {
     consecutiveNg: 0,
     lastAlarm: null,
     consecutiveAlarmActive: false,
+    consecutiveThreshold: CONSECUTIVE_NG_THRESHOLD,
     soundEnabled: false, // 테스트에서 비프 비활성
   });
   // 쓰기(재확인)는 인증을 요구한다(§7.4) → 기본 작업자 세션을 주입.
@@ -51,15 +52,42 @@ afterEach(() => {
 });
 
 describe("App 통합 (WS → 카드 / NG 알람 / 재확인 PATCH)", () => {
-  it("WS open 시 상단 상태 배지가 '연결 끊김' 을 벗어난다", async () => {
+  it("WS open 시 상단 상태 배지가 '연결 중' 을 벗어난다", async () => {
     // 재설계: 별도 연결 배지 대신 상단 바의 상태 배지 하나로 통합했다
-    // (480px 화면에서 배지를 여러 개 둘 자리가 없다). 연결 전에는 '연결 끊김',
-    // 연결 후에는 하트비트 유무에 따라 '대기 중'/'검사 중' 이 된다.
+    // (480px 화면에서 배지를 여러 개 둘 자리가 없다). 처음 붙는 동안은 '연결 중'
+    // (아직 끊긴 적이 없으니 빨간 '연결 끊김' 이 아니다), 연결 후에는 하트비트 유무에
+    // 따라 '대기 중'/'검사 중' 이 된다.
     renderApp();
     const health = () => screen.getByTestId("header-health");
-    expect(health()).toHaveTextContent("연결 끊김");
+    expect(health()).toHaveTextContent("연결 중");
+    expect(health()).toHaveAttribute("data-tone", "idle");
+    // 처음 붙는 중에는 경고 띠도 없다.
+    expect(screen.queryByTestId("link-banner")).toBeNull();
     MockWebSocket.last().triggerOpen();
-    await waitFor(() => expect(health()).not.toHaveTextContent("연결 끊김"));
+    await waitFor(() => expect(health()).not.toHaveTextContent("연결 중"));
+  });
+
+  it("연결이 끊기면 경고 띠를 띄우고 마지막 판정을 '지금 판정이 아님' 으로 표시한다", async () => {
+    // 2026-12-11 실측: 끊겨도 구석의 작은 배지만 바뀌고 본문은 마지막 "양품" 을 그대로
+    // 크게 띄웠다 — 2m 거리에서는 정상 화면과 구별되지 않는다.
+    renderApp();
+    const ws = MockWebSocket.last();
+    ws.triggerOpen();
+    ws.triggerMessage({ event: "inspection", data: makeResult({ id: 21 }) });
+    await waitFor(() =>
+      expect(screen.getByTestId("inspection-card")).toHaveAttribute("data-frozen", "no"),
+    );
+    expect(screen.queryByTestId("link-banner")).toBeNull();
+
+    ws.triggerServerClose();
+    await waitFor(() => expect(screen.getByTestId("link-banner")).toBeInTheDocument());
+    expect(screen.getByTestId("link-banner")).toHaveTextContent("연결이 끊겼습니다");
+    expect(screen.getByTestId("link-banner")).toHaveTextContent("마지막으로 받은 결과");
+    expect(screen.getByTestId("header-health")).toHaveTextContent("연결 끊김");
+    // 마지막 결과는 남는다(마지막 상태 유지) — 다만 표지가 붙는다.
+    expect(screen.getByTestId("inspection-card")).toHaveAttribute("data-frozen", "yes");
+    expect(screen.getByTestId("frozen-tag")).toHaveTextContent("지금 판정이 아닙니다");
+    expect(screen.getByTestId("verdict-text")).toHaveTextContent("양품");
   });
 
   it("inspection 메시지 수신 시 검사 카드가 렌더된다", async () => {
@@ -90,7 +118,52 @@ describe("App 통합 (WS → 카드 / NG 알람 / 재확인 PATCH)", () => {
     );
     // 재설계: LOT 는 상단 바에 이미 있어 알람 줄에서는 뺐다(좁은 줄에서 잘렸다).
     // 이 줄의 역할은 '아직 확인하지 않은 NG 가 있다'를 붙잡아 두는 것.
-    expect(screen.getByTestId("ng-alarm")).toHaveTextContent("미확인 NG");
+    expect(screen.getByTestId("ng-alarm")).toHaveTextContent("확인하지 않은 불량");
+    // 불량유형은 작업자의 말로(코드 SCR 이 아니라 스크래치).
+    expect(screen.getByTestId("ng-alarm")).toHaveTextContent("스크래치");
+    expect(screen.getByTestId("ng-alarm")).not.toHaveTextContent("SCR");
+  });
+
+  it("서버의 연속 NG 알람은 '확인하지 않은 불량' 을 덮어쓰지 않고, 서버 임계를 따르게 한다", async () => {
+    // 서버는 임계에 닿으면 kind=consecutive_ng 를 추가로 보낸다(id·lot·defect_codes 없음).
+    // 종전에는 이것이 직전 단건 알람을 덮어써 불량유형 뱃지가 사라졌다(2026-12-11 실측).
+    renderApp();
+    const ws = MockWebSocket.last();
+    ws.triggerOpen();
+    // 불량 2건 — 화면 기본 임계(3)로는 아직 알람이 아니다.
+    ws.triggerMessage({ event: "inspection", data: makeNg({ id: 61 }) });
+    ws.triggerMessage({ event: "inspection", data: makeNg({ id: 62 }) });
+    ws.triggerMessage({
+      event: "alarm",
+      data: { kind: "ng", id: 62, lot: "LOT-001", defect_codes: ["SCR"] },
+    });
+    expect(screen.queryByTestId("consecutive-alarm")).toBeNull();
+    // 서버 임계는 2 — 서버가 알려 주면 그 값을 따른다.
+    ws.triggerMessage({
+      event: "alarm",
+      data: { kind: "consecutive_ng", cam_id: "CAM-1", count: 2, threshold: 2 },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("consecutive-alarm")).toHaveTextContent("연속 NG 2건"),
+    );
+    expect(useLiveStore.getState().consecutiveThreshold).toBe(2);
+    // 단건 알람(불량유형 포함)은 그대로 남아 있다.
+    expect(useLiveStore.getState().lastAlarm?.id).toBe(62);
+    expect(useLiveStore.getState().lastAlarm?.defect_codes).toEqual(["SCR"]);
+
+    // [관리자 확인] 뒤에는 서버의 연속 수(계속 이어진다)만으로 알람이 되살아나지 않는다.
+    fireEvent.click(screen.getByTestId("ack-consecutive"));
+    ws.triggerMessage({ event: "inspection", data: makeNg({ id: 63 }) });
+    ws.triggerMessage({
+      event: "alarm",
+      data: { kind: "consecutive_ng", cam_id: "CAM-1", count: 3, threshold: 2 },
+    });
+    expect(screen.queryByTestId("consecutive-alarm")).toBeNull();
+    // 확인 뒤 다시 임계(2)만큼 이어지면 다시 뜬다.
+    ws.triggerMessage({ event: "inspection", data: makeNg({ id: 64 }) });
+    await waitFor(() =>
+      expect(screen.getByTestId("consecutive-alarm")).toHaveTextContent("연속 NG 2건"),
+    );
   });
 
   it("연속 NG 임계 초과 시 관리자 확인 배너가 뜨고 확인 시 사라진다", async () => {

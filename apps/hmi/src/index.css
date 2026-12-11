@@ -13,3 +13,21 @@ body {
   /* 현장 대형 디스플레이 기본 가독성 */
   -webkit-text-size-adjust: 100%;
 }
+
+/*
+ * 판정 글자("양품"/"불량")를 **판정 패널의 높이**에 맞춘다 (InspectionCard).
+ *
+ * text-verdict 는 화면 폭·높이(vw·vh)로 크기를 정한다. 그런데 판정이 실제로 쓸 수 있는
+ * 높이는 화면이 아니라 패널이 정한다 — 연속 NG 알람·연결 경고 띠가 뜨면 패널만 낮아진다.
+ * 1366x768 에서 알람이 뜨자 "불량" 윗부분이 패널 밖으로 잘렸다(2026-12-11 실측).
+ * 패널을 크기 컨테이너로 두고 그 높이의 18% 를 넘지 않게 한다. 15.6" FHD 에서는
+ * 종전과 같은 128px(상한)이다. 컨테이너 단위를 모르는 옛 브라우저는 text-verdict 그대로.
+ */
+.verdict-panel {
+  container-type: size;
+}
+@supports (height: 1cqh) {
+  .verdict-fit {
+    font-size: clamp(2.25rem, min(8.5vw, 18cqh), 8rem);
+  }
+}

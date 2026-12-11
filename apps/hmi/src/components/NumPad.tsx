@@ -23,11 +23,16 @@ export interface NumPadProps {
 
 const KEYS = ["7", "8", "9", "4", "5", "6", "1", "2", "3", "0", "."];
 
-/** 한 키의 최소 크기 — 장갑 20mm 기준(141 PPI 에서 112px). */
+/**
+ * 한 키 — 15.6" FHD 에서 112px(장갑 20mm 기준). 키패드는 **주어진 높이를 줄 수대로 나눠**
+ * 쓴다(줄마다 flex-1, 상한 112px). 종전에는 112px 고정이라 1366x768 노트북에서 "0 . ←" 줄과
+ * [전체 지우기]가 화면 아래로 잘려 0 을 입력할 수 없었다(2026-12-11 실측).
+ */
 const KEY_CLASS =
-  "min-h-[112px] rounded-2xl border-4 border-gray-300 bg-white text-hmi-xl " +
-  "font-black text-gray-900 active:scale-95 active:bg-gray-100";
-
+  "h-full min-h-[3.25rem] rounded-2xl border-4 border-gray-300 bg-white text-hmi-xl " +
+  "font-black leading-none text-gray-900 active:scale-95 active:bg-gray-100";
+/** 한 줄 높이 상한(112px = 20mm @141PPI). */
+const ROW_MAX = "7rem";
 export function appendKey(value: string, key: string, maxDecimals = 3): string {
   if (key === ".") {
     // 소수점은 하나만. 맨 앞이면 "0." 으로 시작한다(".5" 는 혼동을 준다).
@@ -49,10 +54,11 @@ export function stepValue(value: string, step: number, maxDecimals = 3): string 
 }
 
 export function NumPad({ value, onChange, step = 0, maxDecimals = 3 }: NumPadProps) {
+  const gap = "0.75rem";
   return (
-    <div className="flex flex-col gap-3" data-testid="numpad">
+    <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="numpad">
       {step > 0 && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid min-h-0 flex-1 grid-cols-2 gap-3" style={{ maxHeight: ROW_MAX }}>
           <button
             type="button"
             className={KEY_CLASS}
@@ -73,7 +79,10 @@ export function NumPad({ value, onChange, step = 0, maxDecimals = 3 }: NumPadPro
           </button>
         </div>
       )}
-      <div className="grid grid-cols-3 gap-3">
+      <div
+        className="grid min-h-0 flex-[4] auto-rows-fr grid-cols-3 gap-3"
+        style={{ maxHeight: `calc(${ROW_MAX} * 4 + ${gap} * 3)` }}
+      >
         {KEYS.map((k) => (
           <button
             key={k}
@@ -95,14 +104,16 @@ export function NumPad({ value, onChange, step = 0, maxDecimals = 3 }: NumPadPro
           ←
         </button>
       </div>
-      <button
-        type="button"
-        className={`${KEY_CLASS} border-gray-400`}
-        data-testid="numpad-clear"
-        onClick={() => onChange("")}
-      >
-        전체 지우기
-      </button>
+      <div className="flex min-h-0 flex-1" style={{ maxHeight: ROW_MAX }}>
+        <button
+          type="button"
+          className={`${KEY_CLASS} w-full border-gray-400 !text-hmi-num`}
+          data-testid="numpad-clear"
+          onClick={() => onChange("")}
+        >
+          전체 지우기
+        </button>
+      </div>
     </div>
   );
 }

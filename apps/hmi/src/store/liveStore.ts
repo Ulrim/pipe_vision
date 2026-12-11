@@ -52,6 +52,8 @@ export interface LiveState {
   lastAlarm: AlarmEvent["data"] | null;
   /** 연속 NG 임계 초과 활성 여부(관리자 확인 시 해제). */
   consecutiveAlarmActive: boolean;
+  /** 연속 NG 임계. 기본값으로 시작하고, 서버가 알려 주면(consecutive_ng 알람) 그 값을 따른다. */
+  consecutiveThreshold: number;
   /** 알람 소리 사용 토글. */
   soundEnabled: boolean;
   /** 워커 라이브니스 하트비트(검사 0건이어도 수신). null=아직 미수신. */
@@ -87,6 +89,7 @@ export const useLiveStore = create<LiveState>((set) => ({
   consecutiveNg: 0,
   lastAlarm: null,
   consecutiveAlarmActive: false,
+  consecutiveThreshold: CONSECUTIVE_NG_THRESHOLD,
   soundEnabled: true,
   status: null,
   statusAt: null,
@@ -97,7 +100,7 @@ export const useLiveStore = create<LiveState>((set) => ({
       const ng = isNg(r);
       const consecutiveNg = ng ? s.consecutiveNg + 1 : 0;
       const consecutiveAlarmActive =
-        consecutiveNg >= CONSECUTIVE_NG_THRESHOLD
+        consecutiveNg >= s.consecutiveThreshold
           ? true
           : ng
             ? s.consecutiveAlarmActive
@@ -105,7 +108,28 @@ export const useLiveStore = create<LiveState>((set) => ({
       return { feed, latest: r, consecutiveNg, consecutiveAlarmActive };
     }),
 
-  pushAlarm: (a) => set({ lastAlarm: a }),
+  pushAlarm: (a) =>
+    set((s) => {
+      // 서버의 연속 NG 알람은 '미확인 NG' 가 아니다. 종전에는 이것도 lastAlarm 에 덮어써서
+      // 직전 단건 알람의 불량유형이 사라졌다(이 알람에는 id·lot·defect_codes 가 없다).
+      //
+      // 여기서는 **서버 설정 임계(AIVIS_CONSEC_NG_THRESHOLD)만 배운다** — 화면은 그 값을
+      // 달리 알 길이 없어 기본 3 으로 세고 있었다. 몇 건째인지는 화면이 센 수를 그대로
+      // 쓴다: 서버의 수는 [관리자 확인] 뒤에도 이어지므로 그대로 따르면 확인을 눌러도
+      // 다음 불량마다 알람이 되살아난다.
+      if (a.kind === "consecutive_ng") {
+        const threshold =
+          typeof a.threshold === "number" && a.threshold >= 1
+            ? a.threshold
+            : s.consecutiveThreshold;
+        return {
+          consecutiveThreshold: threshold,
+          consecutiveAlarmActive:
+            s.consecutiveAlarmActive || s.consecutiveNg >= threshold,
+        };
+      }
+      return { lastAlarm: a };
+    }),
 
   pushStatus: (data) => set({ status: data, statusAt: Date.now() }),
 

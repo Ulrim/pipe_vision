@@ -74,30 +74,43 @@ export function ToleranceGauge({
   const left = markerRatio(-minus, plus, minus);
   const right = markerRatio(plus, plus, minus);
 
+  const pct = (r: number) => `${r * 100}%`;
+
   return (
-    <div data-testid="tolerance-gauge" data-within={ok ? "yes" : "no"}>
-      <div className="mb-0.5 flex items-baseline justify-between text-hmi-cap font-semibold text-gray-500">
-        <span>공차 −{minus.toFixed(2)}</span>
-        <span>허용 범위</span>
-        <span>+{plus.toFixed(2)}</span>
+    <div className="flex-none" data-testid="tolerance-gauge" data-within={ok ? "yes" : "no"}>
+      {/* 눈금 글자는 **허용 구간의 양 끝 바로 위**에 둔다. 종전에는 막대 양 끝에 있어서
+          "−0.10" 이 구간 시작(25% 지점)이 아니라 막대 왼쪽 끝을 가리키는 것처럼 보였다. */}
+      <div className="relative mb-1 h-[1.5em] text-hmi-sub font-bold tabular-nums text-gray-600">
+        <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: pct(left) }}>
+          −{minus.toFixed(2)}
+        </span>
+        <span
+          className="absolute -translate-x-1/2 whitespace-nowrap text-hmi-cap font-semibold text-gray-500"
+          style={{ left: pct(markerRatio(0, plus, minus)) }}
+        >
+          허용 범위
+        </span>
+        <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: pct(right) }}>
+          +{plus.toFixed(2)}
+        </span>
       </div>
-      <div className="relative h-5 rounded-full bg-gray-200">
+      <div className="relative my-2 h-7 rounded-full bg-gray-200">
         {/* 허용 구간 — 늘 무채색. 여기가 '안전지대'라는 배경 정보일 뿐이다. */}
         <div
-          className="absolute inset-y-0 rounded-full bg-gray-400/50"
-          style={{ left: `${left * 100}%`, right: `${(1 - right) * 100}%` }}
+          className="absolute inset-y-0 border-x-4 border-gray-600 bg-gray-400/60"
+          style={{ left: pct(left), right: pct(1 - right) }}
         />
         {/* 기준선(편차 0) */}
         <div
           className="absolute inset-y-0 w-0.5 bg-gray-600"
-          style={{ left: `${markerRatio(0, plus, minus) * 100}%` }}
+          style={{ left: pct(markerRatio(0, plus, minus)) }}
         />
-        {/* 현재 측정 마커 — 공차를 벗어났을 때만 색을 쓴다. */}
+        {/* 현재 측정 마커 — 공차를 벗어났을 때만 색을 쓴다. 막대 밖으로 조금 튀어나오게. */}
         <div
-          className={`absolute top-1/2 h-6 w-2 -translate-x-1/2 -translate-y-1/2 rounded ${
+          className={`absolute top-1/2 h-10 w-3 -translate-x-1/2 -translate-y-1/2 rounded border-2 border-white ${
             ok ? "bg-gray-900" : "bg-ng"
           }`}
-          style={{ left: `${ratio * 100}%` }}
+          style={{ left: `clamp(0.375rem, ${ratio * 100}%, calc(100% - 0.375rem))` }}
           data-testid="tolerance-marker"
         />
       </div>

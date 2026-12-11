@@ -19,11 +19,18 @@
  * (LEN/OIL/DIS/SCR)을 찍고 양품 타일은 기호만 남겨 좁힌다. 그러면
  * `✓ ✓ ✓ ✕LEN ✕LEN ✕LEN ✓` 처럼 **길이 쪽으로 쏠리기 시작했다**는 신호가
  * 한눈에 보인다. 정확한 시각은 읽을 수 있게 aria-label 에만 남긴다.
+ *
+ * **2026-12-11 (15.6" FHD 실제 화면을 보고 다듬음)**: 타일이 44px(7.8mm)이라 장갑
+ * 손가락으로 누르기 어려웠다 → 84px(15mm, 낮은 화면은 비례 축소). 불량유형은 코드
+ * (LEN/OIL)가 아니라 작업자의 말(길이/유분기)로 적는다 — 코드는 관리자 화면·CSV 의
+ * 것이다. 재확인을 마친 불량은 흰 바탕으로 바뀌어 "아직 안 본 것" 만 빨강으로 남는다.
  */
 import type { InspectionResult } from "@aivis/shared-types";
 import { Verdict } from "@aivis/shared-types";
 import type { BatchGroup } from "@/lib/batching";
 import { RECENT_BATCHES } from "@/store/liveStore";
+import { codeLabel } from "@/lib/stage";
+import { CheckIcon, CrossIcon } from "./Icons";
 
 /** 화면 폭에 들어가는 만큼만(넘치면 가로 스크롤 대신 잘라낸다).
  *  타일에서 시각을 빼 좁아진 만큼 더 많은 이력을 보여준다 — 패턴을 읽으려면
@@ -70,17 +77,21 @@ export function RecentFeed({ batches, onSelect }: RecentFeedProps) {
 
   return (
     <footer
-      className="flex flex-none items-center gap-3 border-t-2 border-gray-300 bg-white px-3 py-2"
+      className="flex flex-none items-center gap-4 border-t-2 border-gray-300 bg-white px-3 py-2"
       data-testid="recent-feed"
     >
-      <div className="flex flex-none items-baseline gap-2">
-        <span className="text-hmi-cap font-semibold text-gray-500">누적</span>
-        <span className="text-hmi-body font-black tabular-nums text-gray-900">
+      {/* '누적' 은 이 화면을 켠 뒤부터 센 수다(오늘 전체 실적이 아니다). */}
+      <div
+        className="flex flex-none items-baseline gap-2"
+        title="이 화면을 켠 뒤 검사한 수"
+      >
+        <span className="text-hmi-sub font-bold text-gray-600">검사</span>
+        <span className="text-hmi-num font-black tabular-nums text-gray-900">
           {total}
         </span>
-        <span className="text-hmi-cap font-semibold text-gray-500">불량</span>
+        <span className="ml-2 text-hmi-sub font-bold text-gray-600">불량</span>
         <span
-          className={`text-hmi-body font-black tabular-nums ${
+          className={`text-hmi-num font-black tabular-nums ${
             ng > 0 ? "text-ng-fg" : "text-gray-400"
           }`}
           data-testid="recent-ng-count"
@@ -90,11 +101,11 @@ export function RecentFeed({ batches, onSelect }: RecentFeedProps) {
       </div>
 
       {batches.length === 0 ? (
-        <span className="text-hmi-cap text-gray-400">
-          수신된 검사결과가 없습니다.
+        <span className="flex h-tap items-center text-hmi-sub font-bold text-gray-500">
+          아직 검사한 제품이 없습니다
         </span>
       ) : (
-        <ul className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+        <ul className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           {batches.slice(0, MAX_TILES).map((b, i) => (
             <BatchTile
               key={b.key ?? `b-${i}`}
@@ -116,17 +127,24 @@ function BatchTile({
   onSelect?: (r: InspectionResult) => void;
 }) {
   const isNg = batch.verdict === Verdict.NG;
-  // NG 배치는 첫 NG 튜브를 재확인 대상으로 넘긴다.
-  const target = isNg
-    ? (batch.tubes.find((t) => t.final_verdict === Verdict.NG) ?? batch.tubes[0])
-    : null;
+  const ngTubes = batch.tubes.filter((t) => t.final_verdict === Verdict.NG);
+  // 아직 재확인하지 않은 불량이 남았는가. 다 봤으면 타일이 조용해진다.
+  const pending = ngTubes.filter((t) => !t.manual_verdict);
+  // NG 배치는 **아직 안 본** 첫 NG 튜브를 재확인 대상으로 넘긴다(다 봤으면 첫 NG).
+  const target = isNg ? (pending[0] ?? ngTubes[0] ?? batch.tubes[0]) : null;
   const clickable = !!target && !!onSelect;
+  const reviewed = isNg && pending.length === 0;
   const time = new Date(batch.inspected_at).toLocaleTimeString("ko-KR", {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
   });
   const defect = isNg ? dominantDefect(batch) : null;
+  const tone = !isNg
+    ? "border-gray-300 bg-white text-gray-500"
+    : reviewed
+      ? "border-ng bg-white text-ng-fg"
+      : "border-ng bg-ng text-white";
 
   return (
     <li className="flex-none">
@@ -136,28 +154,27 @@ function BatchTile({
         onClick={() => clickable && onSelect?.(target)}
         data-testid={batch.isBatch ? "batch-feed-row" : "feed-row"}
         data-verdict={batch.verdict}
+        data-reviewed={reviewed ? "yes" : "no"}
         aria-label={`${time} ${
-          isNg ? `불량 ${batch.ngCount}개${defect ? ` ${defect}` : ""}` : "양품"
+          isNg
+            ? `불량 ${batch.ngCount}개${defect ? ` ${codeLabel(defect)}` : ""}${reviewed ? " 재확인 완료" : ""}`
+            : "양품"
         }`}
         title={time}
-        className={`flex h-11 items-center gap-1 rounded-lg border-2 px-1.5 ${
-          isNg
-            ? "border-ng bg-ng text-white"
-            : "border-gray-300 bg-white text-gray-500"
-        } ${clickable ? "active:scale-95" : "cursor-default"}`}
+        className={`flex h-tap items-center justify-center gap-1.5 rounded-xl border-4 text-hmi-sub font-black ${
+          isNg ? "min-w-tap px-3" : "px-2.5"
+        } ${tone} ${clickable ? "active:scale-95" : "cursor-default"}`}
       >
-        <span aria-hidden className="text-hmi-cap font-black">
-          {isNg ? "✕" : "✓"}
-        </span>
+        {isNg ? <CrossIcon /> : <CheckIcon />}
         {batch.isBatch && (
-          <span className="text-hmi-cap font-black tabular-nums">
+          <span className="tabular-nums">
             {isNg ? batch.ngCount : batch.total}
           </span>
         )}
         {/* 불량유형만 적는다 — 반복되는 유형이 보여야 공정 쏠림을 읽는다. */}
         {defect && (
-          <span className="text-hmi-cap font-bold" data-testid="feed-defect">
-            {defect}
+          <span data-testid="feed-defect" data-defect={defect}>
+            {codeLabel(defect)}
           </span>
         )}
       </button>

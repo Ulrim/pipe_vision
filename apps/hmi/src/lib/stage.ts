@@ -24,8 +24,24 @@ export function isCountStage(stage: string | null | undefined): boolean {
   return stage === InspectionStage.CRATE_COUNT;
 }
 
+export function isSurfaceStage(stage: string | null | undefined): boolean {
+  return stage === InspectionStage.POST_WASH_SURFACE;
+}
+
+/**
+ * 부호 붙인 소수 둘째 자리. 음수는 **진짜 빼기 기호(−, U+2212)** 로 쓴다.
+ * 키보드 하이픈(-)은 숫자보다 짧고 낮아 큰 글자에서 "0.18" 로 읽히기 쉽고, 바로 옆의
+ * "(허용 −0.10)" 과 모양이 달라 같은 줄에 두 가지 빼기가 섞였다.
+ */
+export function fmtSigned(v: number): string {
+  const abs = Math.abs(v).toFixed(2);
+  if (v > 0) return `+${abs}`;
+  if (v < 0) return `−${abs}`;
+  return abs;
+}
+
 function f2(v: number): string {
-  return `${v > 0 ? "+" : ""}${v.toFixed(2)}`;
+  return fmtSigned(v);
 }
 
 /** 표면 점수 하나를 "유분기 0.62 > 0.40" 로. 임계가 없으면 점수만. */
@@ -42,6 +58,57 @@ function scoreLine(
 export interface CountInfo {
   detected: number;
   expected: number;
+}
+
+/**
+ * 이 결과의 개수(검출/기준). **결과 행에 적힌 값**을 쓴다.
+ *
+ * 종전에는 하트비트(지금 사이클)의 검출 수를 빌려 썼다. 그러면 결과가 뜬 뒤 다음
+ * 하트비트가 오는 순간 숫자가 바뀐다 — "개수 18 / 기준 20" 이던 불량 판이, 제품을
+ * 치우고 대기 신호(검출 0)가 오자 "개수 0 / 기준 20 (−20)" 으로 바뀌었다(2026-12-11 실측).
+ * 화면의 숫자가 그 판정의 숫자가 아니게 된다. 행에 값이 없으면(옛 행) fallback 을 쓰되,
+ * App 은 하트비트를 넘기지 않는다 — 모르면 숫자 없이 "개수 불일치" 라고만 적는다.
+ */
+export function rowCount(
+  r: Pick<InspectionResult, "count_detected" | "count_expected">,
+  fallback?: CountInfo | null,
+): CountInfo | null {
+  if (
+    typeof r.count_detected === "number" &&
+    typeof r.count_expected === "number"
+  ) {
+    return { detected: r.count_detected, expected: r.count_expected };
+  }
+  return fallback ?? null;
+}
+
+/** 표면 항목 하나 — 이름·점수·기준·초과 여부. 점수가 없으면(안 본 항목) 목록에서 뺀다. */
+export interface SurfaceScore {
+  code: "OIL" | "DIS" | "SCR";
+  name: string;
+  score: number;
+  threshold: number | null;
+  over: boolean;
+}
+
+export function surfaceScores(
+  r: InspectionResult,
+  item: ItemMaster | null | undefined,
+): SurfaceScore[] {
+  const codes = new Set<string>(r.defect_codes ?? []);
+  const rows: Array<[SurfaceScore["code"], string, number | null | undefined, number | null | undefined]> = [
+    ["OIL", "유분기", r.oil_score, item?.oil_threshold],
+    ["DIS", "변색", r.discolor_score, item?.discolor_threshold],
+    ["SCR", "스크래치", r.scratch_score, item?.scratch_threshold],
+  ];
+  const out: SurfaceScore[] = [];
+  for (const [code, name, score, th] of rows) {
+    if (score === null || score === undefined) continue;
+    // 초과 여부는 **판정(불량 코드)** 을 따른다 — 화면이 기준값으로 다시 계산해 판정과
+    // 다른 말을 하면 안 된다(기준정보가 그사이 바뀌었을 수 있다).
+    out.push({ code, name, score, threshold: th ?? null, over: codes.has(code) });
+  }
+  return out;
 }
 
 /**
@@ -74,9 +141,11 @@ export function ngReason(
   if (codes.has("DIS")) parts.push(scoreLine("변색", r.discolor_score, item?.discolor_threshold));
   if (codes.has("SCR")) parts.push(scoreLine("스크래치", r.scratch_score, item?.scratch_threshold));
   if (codes.has("COUNT")) {
-    if (count) {
-      const d = count.detected - count.expected;
-      parts.push(`개수 ${count.detected} / 기준 ${count.expected} (${d > 0 ? "+" : ""}${d})`);
+    const c = rowCount(r, count);
+    if (c) {
+      const d = c.detected - c.expected;
+      const diff = d > 0 ? `+${d}` : d < 0 ? `−${Math.abs(d)}` : "0";
+      parts.push(`개수 ${c.detected} / 기준 ${c.expected} (${diff})`);
     } else {
       parts.push("개수 불일치");
     }
@@ -88,9 +157,14 @@ export function ngReason(
   return parts.join(" · ");
 }
 
-const CODE_KO: Record<string, string> = {
-  LEN: "길이", OIL: "유분기", DIS: "변색", SCR: "스크래치", COUNT: "개수",
+export const CODE_KO: Record<string, string> = {
+  LEN: "길이", OIL: "유분기", DIS: "변색", SCR: "스크래치", COUNT: "개수", MULTI: "복합",
 };
+
+/** 불량 코드의 한국어 이름. 모르는 코드는 원문 그대로(숨기지 않는다). */
+export function codeLabel(code: string): string {
+  return CODE_KO[code] ?? code;
+}
 
 /** 배치의 NG 튜브들에서 불량 코드를 세어 "길이 2 · 스크래치 1" 로. MULTI 는 유형이 아니라 뺀다. */
 export function tallyCodes(rows: InspectionResult[]): string | null {

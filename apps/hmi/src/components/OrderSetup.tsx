@@ -55,6 +55,26 @@ export interface OrderSetupProps {
   camId?: string | null;
 }
 
+/** 하단 버튼 높이 — FHD 112px(장갑 권장 20mm), 낮은 화면은 비례 축소. */
+const FOOT_H = "min-h-[clamp(4rem,10.4vh,7rem)]";
+
+/** 확인 단계에 적을 "무엇이 어떻게 바뀌는가". 바뀐 항목만. */
+export function diffLines(
+  item: ItemMaster,
+  next: { len: number; plus: number; minus: number; count: number },
+): string[] {
+  const out: string[] = [];
+  if (next.len !== item.ref_length_mm)
+    out.push(`기준 길이 ${item.ref_length_mm} → ${next.len} mm`);
+  if (next.plus !== item.tol_plus_mm || next.minus !== item.tol_minus_mm)
+    out.push(
+      `공차 +${item.tol_plus_mm}/−${item.tol_minus_mm} → +${next.plus}/−${next.minus} mm`,
+    );
+  if (next.count !== (item.expected_count ?? 1))
+    out.push(`한 판 개수 ${item.expected_count ?? 1} → ${next.count}개`);
+  return out;
+}
+
 /** 서버(ItemSpecUpdate)와 같은 규칙. 통과하면 저장 버튼이 열린다. */
 export function validateSpec(
   len: number,
@@ -156,22 +176,22 @@ export function OrderSetup({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col bg-white p-4"
+      className="fixed inset-0 z-40 flex flex-col bg-white p-4 portrait:overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="오더 설정"
       data-testid="order-setup"
     >
-      <header className="flex flex-none items-baseline justify-between pb-3">
-        <div className="flex items-baseline gap-4">
-          <h1 className="text-hmi-xl font-black text-gray-900">오더 설정</h1>
+      <header className="flex flex-none items-center justify-between gap-4 pb-3">
+        <div className="flex min-w-0 items-baseline gap-4">
+          <h1 className="whitespace-nowrap text-hmi-num font-black text-gray-900">오더 설정</h1>
           <span className="text-hmi-body font-bold text-gray-600">
             품목 {item.item_code}
           </span>
         </div>
         <button
           type="button"
-          className="min-h-[96px] rounded-2xl border-4 border-gray-400 px-10 text-hmi-lg font-black text-gray-700 active:scale-95"
+          className="min-h-tap rounded-2xl border-4 border-gray-400 px-10 text-hmi-body font-black text-gray-700 active:scale-95"
           onClick={onClose}
           data-testid="order-setup-close"
         >
@@ -181,29 +201,35 @@ export function OrderSetup({
 
       <div className="flex min-h-0 flex-1 gap-4">
         {/* 좌: 값 + 합격 범위 */}
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pr-1">
           {/* 검사 모드 — 한 모드는 한 질문만 한다(길이/표면/개수). 현재 모드를
               눌러 둔 상태로 보여 "지금 뭘 보는지" 를 먼저 확인하게 한다. */}
           <div
-            className="rounded-2xl border-4 border-gray-300 bg-white p-3"
+            className="flex-none rounded-2xl border-4 border-gray-300 bg-white p-3"
             data-testid="stage-picker"
             data-current={shownStage ?? ""}
           >
-            <div className="mb-2 flex items-baseline justify-between">
+            <div className="mb-2 flex items-baseline justify-between gap-3">
               <span className="text-hmi-body font-bold text-gray-600">
                 검사 모드
                 {/* 2대 구성: 어느 범위가 바뀌는지 먼저 말한다 — 길이 라인 화면에서
                     누른 버튼이 크레이트 라인까지 바꾸면 사고다. */}
                 <span
-                  className="ml-2 text-hmi-cap font-semibold text-gray-500"
+                  className="ml-3 text-hmi-sub font-bold text-gray-600"
                   data-testid="stage-scope"
                   data-scope={camId ? "station" : "global"}
                 >
-                  {camId ? `이 스테이션(${camId})만` : "모든 스테이션"}
+                  {camId ? `이 검사기(${camId})만 바뀝니다` : "모든 검사기가 바뀝니다"}
                 </span>
               </span>
-              <span className="text-hmi-cap font-semibold text-gray-500">
-                {stageDone ? "저장됨 — 워커가 15초 내 전환" : "누르면 바로 바뀝니다"}
+              <span
+                className={`text-right text-hmi-sub font-bold ${stageDone ? "text-gray-900" : "text-gray-600"}`}
+                data-testid="stage-note"
+                role="status"
+              >
+                {stageDone
+                  ? "바뀌었습니다 — 15초 안에 검사기에 적용됩니다"
+                  : "누르면 바로 바뀝니다"}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -217,7 +243,7 @@ export function OrderSetup({
                     onClick={() => switchStage(st)}
                     data-testid={`stage-${st}`}
                     data-on={on ? "yes" : "no"}
-                    className={`min-h-[96px] rounded-2xl border-4 text-hmi-body font-black active:scale-95 disabled:opacity-60 ${
+                    className={`min-h-tap rounded-2xl border-4 text-hmi-body font-black active:scale-95 disabled:opacity-60 ${
                       on
                         ? "border-gray-900 bg-gray-900 text-white"
                         : "border-gray-300 bg-white text-gray-800"
@@ -243,14 +269,14 @@ export function OrderSetup({
               onClick={() => setActive(k)}
               data-testid={`spec-field-${k}`}
               data-active={active === k ? "yes" : "no"}
-              className={`flex min-h-[96px] items-center justify-between rounded-2xl border-4 px-5 text-left ${
+              className={`flex min-h-tap flex-1 items-center justify-between rounded-2xl border-4 px-5 text-left ${
                 active === k ? "border-gray-900 bg-gray-100" : "border-gray-300 bg-white"
               }`}
             >
               <span className="text-hmi-body font-bold text-gray-600">
                 {FIELD_META[k].label}
               </span>
-              <span className="text-hmi-lg font-black tabular-nums text-gray-900">
+              <span className="whitespace-nowrap text-hmi-num font-black tabular-nums text-gray-900">
                 {vals[k] === "" ? "—" : vals[k]}
                 <span className="ml-2 text-hmi-body font-bold text-gray-500">
                   {FIELD_META[k].unit}
@@ -261,11 +287,11 @@ export function OrderSetup({
 
           {/* 합격 범위 — 숫자만 보고 판단하게 하지 않는다. */}
           <div
-            className="rounded-2xl border-4 border-gray-300 bg-white p-4"
+            className="flex flex-none flex-wrap items-baseline gap-x-5 rounded-2xl border-4 border-gray-300 bg-gray-50 px-5 py-3"
             data-testid="pass-band"
           >
             <div className="text-hmi-body font-bold text-gray-600">합격 범위</div>
-            <div className="mt-1 text-hmi-lg font-black tabular-nums text-gray-900">
+            <div className="whitespace-nowrap text-hmi-num font-black tabular-nums text-gray-900">
               {invalid ? (
                 <span className="text-ng-fg">—</span>
               ) : (
@@ -274,7 +300,7 @@ export function OrderSetup({
                 </>
               )}
             </div>
-            <div className="mt-1 text-hmi-cap font-semibold text-gray-500">
+            <div className="whitespace-nowrap text-hmi-sub font-bold tabular-nums text-gray-600">
               폭 {invalid ? "—" : (plus + minus).toFixed(2)} mm
             </div>
           </div>
@@ -292,8 +318,8 @@ export function OrderSetup({
         </div>
 
         {/* 우: 키패드 */}
-        <div className="flex w-[520px] flex-none flex-col gap-3">
-          <div className="text-hmi-body font-bold text-gray-700">
+        <div className="flex min-h-0 w-[min(520px,42vw)] flex-none flex-col gap-3">
+          <div className="flex-none truncate text-hmi-body font-bold text-gray-700">
             입력 중: {meta.label} ({meta.unit})
           </div>
           <NumPad
@@ -313,26 +339,27 @@ export function OrderSetup({
             disabled={Boolean(invalid) || !changed}
             onClick={() => setConfirming(true)}
             data-testid="spec-review"
-            className="min-h-[112px] flex-1 rounded-2xl border-4 border-gray-900 bg-gray-900 text-hmi-lg font-black text-white disabled:border-gray-300 disabled:bg-gray-200 disabled:text-gray-400"
+            className={`${FOOT_H} flex-1 rounded-2xl border-4 border-gray-900 bg-gray-900 text-hmi-num font-black text-white active:scale-[0.99] disabled:border-gray-300 disabled:bg-gray-200 disabled:text-gray-400`}
           >
             {changed ? "변경 내용 확인" : "변경 없음"}
           </button>
         ) : (
           <>
+            {/* 바뀌는 것만 적는다 — 안 바뀐 값까지 "250 → 250" 으로 늘어놓으면 정작 바뀐 것을
+                찾아 읽어야 한다. */}
             <div
-              className="flex-1 rounded-2xl border-4 border-gray-900 bg-white p-3 text-hmi-body font-bold text-gray-900"
+              className="min-w-0 flex-1 rounded-2xl border-4 border-gray-900 bg-white px-4 py-2 text-hmi-body font-black tabular-nums text-gray-900"
               data-testid="spec-diff"
             >
-              길이 {item.ref_length_mm} → {len} mm · 공차 +{item.tol_plus_mm}/−
-              {item.tol_minus_mm} → +{plus}/−{minus} · 개수{" "}
-              {item.expected_count ?? 1} → {count}
+              <span className="mr-3 text-hmi-sub font-bold text-gray-600">이렇게 바꿉니다</span>
+              {diffLines(item, { len, plus, minus, count }).join(" · ")}
             </div>
             <button
               type="button"
               disabled={saving}
               onClick={save}
               data-testid="spec-save"
-              className="min-h-[112px] w-[320px] rounded-2xl border-4 border-ok bg-ok text-hmi-lg font-black text-white disabled:opacity-60"
+              className={`${FOOT_H} w-[min(320px,26vw)] flex-none rounded-2xl border-4 border-gray-900 bg-gray-900 text-hmi-num font-black text-white active:scale-95 disabled:opacity-60`}
             >
               {saving ? "저장 중…" : "이대로 저장"}
             </button>
@@ -340,7 +367,7 @@ export function OrderSetup({
               type="button"
               onClick={() => setConfirming(false)}
               data-testid="spec-cancel"
-              className="min-h-[112px] w-[220px] rounded-2xl border-4 border-gray-400 text-hmi-lg font-black text-gray-700"
+              className={`${FOOT_H} w-[min(240px,20vw)] flex-none rounded-2xl border-4 border-gray-400 text-hmi-body font-black text-gray-700 active:scale-95`}
             >
               다시 입력
             </button>

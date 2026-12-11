@@ -36,14 +36,19 @@ export function ImageZoom({ result, onClose }: ImageZoomProps) {
       onClick={onClose}
       data-testid="image-zoom"
     >
-      <div className="flex flex-none items-center justify-between px-2 py-1 text-white">
-        <span className="text-hmi-body font-bold tabular-nums">
-          검사 #{result.id} · {result.item_code}
+      <div className="flex flex-none items-center justify-between gap-4 px-2 pb-2 text-white">
+        <span className="min-w-0 truncate text-hmi-body font-bold tabular-nums">
+          판정 사진 · {result.item_code} · LOT {result.lot}
         </span>
-        {/* 닫기 버튼은 두되, 배경 아무 데나 눌러도 닫힌다(장갑 터치). */}
-        <span className="text-hmi-cap font-semibold opacity-80">
-          아무 곳이나 눌러 닫기
-        </span>
+        {/* 배경 아무 데나 눌러도 닫히지만, 눌러야 할 곳이 눈에 보여야 한다(장갑 터치 크기). */}
+        <button
+          type="button"
+          onClick={onClose}
+          className="min-h-tap flex-none rounded-xl border-4 border-white px-10 text-hmi-body font-black text-white active:scale-95"
+          data-testid="image-zoom-close"
+        >
+          닫기
+        </button>
       </div>
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-xl bg-black">
         <ImageView
