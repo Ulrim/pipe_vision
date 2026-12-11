@@ -10,6 +10,30 @@
     }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": { "service": "dashboard" } }
+    {
+      "source": "/assets/(.*)",
+      "destination": {
+        "service": "dashboard"
+      }
+    },
+    {
+      "source": "/demo/(.*)",
+      "destination": {
+        "service": "dashboard"
+      }
+    },
+    {
+      "source": "/(.*\\.(?:js|css|svg|png|jpg|jpeg|ico|json|txt|webmanifest|map))",
+      "destination": {
+        "service": "dashboard"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "dashboard",
+        "path": "/index.html"
+      }
+    }
   ]
 }
