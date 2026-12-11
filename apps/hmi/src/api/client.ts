@@ -115,14 +115,24 @@ export function kioskLogin(): Promise<TokenResponse> {
 export interface InspectionQuery {
   lot?: string;
   item?: string;
+  /** ISO 시각. 이 시각 이후(포함). */
   from?: string;
   to?: string;
   verdict?: string;
+  /** 스테이션(카메라) — 2대 구성에서 자기 라인 것만. */
+  cam_id?: string;
+  /** 한 번에 받을 건수(서버 기본 200, 상한 2000). */
   limit?: number;
   offset?: number;
 }
 
-/** GET /inspection — 필터 조회(서버 페이지네이션). 초기 적재/이력용. */
+/**
+ * GET /inspection — 필터 조회(서버 페이지네이션, 검사 시각 최신순). 새로고침·재연결 뒤
+ * 카운터·최근 목록·미확인 불량을 다시 채우는 데 쓴다(hooks/useLiveRestore).
+ *
+ * 작업자 이상 권한이 필요하다 → Authorization: Bearer 첨부. (종전에는 토큰 없이 불러
+ * 401 이 났을 것이다 — 부르는 곳이 없어 드러나지 않았다.)
+ */
 export function fetchInspections(
   q: InspectionQuery = {},
 ): Promise<InspectionResult[]> {
@@ -131,7 +141,9 @@ export function fetchInspections(
     if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
   });
   const qs = params.toString();
-  return request<InspectionResult[]>(`/inspection${qs ? `?${qs}` : ""}`);
+  return request<InspectionResult[]>(`/inspection${qs ? `?${qs}` : ""}`, undefined, {
+    auth: true,
+  });
 }
 
 /**
@@ -150,9 +162,13 @@ export function fetchItem(itemCode: string): Promise<ItemMaster> {
 }
 
 /**
- * PATCH /inspection/{id}/review — NG 재확인 결과 입력(M10).
+ * PATCH /inspection/{id}/review — 재확인 결과 입력(M10).
  * operator+ 권한 필요 → Authorization: Bearer 첨부(auth:true).
  * 응답은 갱신된 InspectionResult.
+ *
+ * 불량 건의 재확인(실제 양품이면 오검)과 **양품 건의 미검 입력**(검사기는 양품, 실제 불량 →
+ * manual_verdict=NG)이 같은 요청이다. 서버는 어느 판정의 행이든 받는다. 본문(ReviewUpdate)에
+ * **불량 유형을 실을 자리는 없다** — 미검의 유형은 서버에 남지 않는다(store missCodes 참조).
  */
 export function submitReview(
   id: number,

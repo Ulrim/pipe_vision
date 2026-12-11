@@ -67,7 +67,8 @@ describe("BatchCard (다중 튜브 배치 카드)", () => {
     expect(onReview.mock.calls[0][0].tube_index).toBe(2);
   });
 
-  it("OK 튜브는 클릭해도 재확인을 트리거하지 않는다(비활성)", () => {
+  it("OK 튜브도 누를 수 있다 — 검사기가 놓친 불량(미검)을 입력하는 길", () => {
+    // 종전에는 양품 번호가 비활성이라 미검(검사기 양품 → 실제 불량)을 넣을 길이 없었다.
     const batch = groupFeed(makeBatch(3, { ngIdx: [2] }))[0];
     const onReview = vi.fn();
     render(<BatchCard batch={batch} onReview={onReview} />);
@@ -75,7 +76,17 @@ describe("BatchCard (다중 튜브 배치 카드)", () => {
       .getAllByTestId("batch-tube")
       .find((el) => el.getAttribute("data-verdict") === "OK")!;
     fireEvent.click(okTube);
-    expect(onReview).not.toHaveBeenCalled();
+    expect(onReview).toHaveBeenCalledTimes(1);
+    expect(onReview.mock.calls[0][0].final_verdict).toBe("OK");
+    expect(onReview.mock.calls[0][0].tube_index).toBe(0);
+    expect(screen.getByTestId("batch-miss-hint")).toHaveTextContent("양품 번호를 누르면");
+  });
+
+  it("재확인을 받을 곳이 없으면(onReview 없음) 번호는 눌리지 않는다", () => {
+    const batch = groupFeed(makeBatch(3, { ngIdx: [2] }))[0];
+    render(<BatchCard batch={batch} />);
+    for (const el of screen.getAllByTestId("batch-tube")) expect(el).toBeDisabled();
+    expect(screen.queryByTestId("batch-miss-hint")).toBeNull();
   });
 });
 

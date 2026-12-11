@@ -24,12 +24,15 @@
  * 어떤 요소도 본문을 밀어내지 못하며(알람은 오버레이), 화면이 커지면 본문이
  * 늘어날 뿐 구조는 같다 — 파이 LCD 와 사무실 PC 가 같은 화면을 본다.
  * - WS /ws/live 구독(자동 재연결, ?token= 으로 JWT 인증).
+ * - 화면이 뜰 때·다시 붙을 때 오늘·이 LOT 의 기록을 서버에서 다시 읽는다(useLiveRestore) —
+ *   새로고침·재부팅해도 카운터·최근 결과·미확인 불량이 남는다.
  * - 미인증 시 LoginScreen 게이트.
  */
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { InspectionResult } from "@aivis/shared-types";
 import { useLiveSocket } from "@/hooks/useLiveSocket";
+import { useLiveRestore } from "@/hooks/useLiveRestore";
 import { CAM_ID } from "@/lib/config";
 import { useLiveStore } from "@/store/liveStore";
 import { useItemMaster } from "@/hooks/useItemMaster";
@@ -41,6 +44,7 @@ import { InspectionCard } from "@/components/InspectionCard";
 import { BatchCard } from "@/components/BatchCard";
 import { RecentFeed } from "@/components/RecentFeed";
 import { ReviewDialog } from "@/components/ReviewDialog";
+import { TubePicker } from "@/components/TubePicker";
 import { LoginScreen } from "@/components/LoginScreen";
 import { ImageZoom } from "@/components/ImageZoom";
 import { OrderSetup } from "@/components/OrderSetup";
@@ -54,7 +58,7 @@ import {
   ACTIVE_ORDER_KEY,
   MES_WORK_ORDERS_KEY,
   progressText,
-  useActiveOrder,
+  useActiveOrderState,
   useWorkOrderProgress,
 } from "@/hooks/useWorkOrder";
 
@@ -75,6 +79,13 @@ function AppShell() {
   const latestBatch = batches[0] ?? null;
   const status = useLiveStore((s) => s.status);
   const [reviewing, setReviewing] = useState<InspectionResult | null>(null);
+  // 다발에서 다시 볼 튜브 고르기(양품 튜브의 미검 입력) — 판의 키만 들고, 내용은 늘 최신 것을 쓴다.
+  const [pickingKey, setPickingKey] = useState<string | null>(null);
+  const picking = pickingKey ? (batches.find((b) => b.key === pickingKey) ?? null) : null;
+  // 재확인 중인 튜브가 다발의 하나면 그 판의 다른 튜브로 옮겨 갈 수 있게 한다.
+  const reviewingBatch = reviewing
+    ? (batches.find((b) => b.isBatch && b.tubes.some((t) => t.id === reviewing.id)) ?? null)
+    : null;
   const [zoomed, setZoomed] = useState<InspectionResult | null>(null);
   // 오더 교체 — 제품 길이가 주문마다 바뀌므로 라인에서 직접 바꿔야 한다.
   const [setupOpen, setSetupOpen] = useState(false);
@@ -84,7 +95,18 @@ function AppShell() {
   // 작업지시 선택 — 라인에서 작업자가 MES 작업지시를 직접 고른다(2026-12-02).
   const [woOpen, setWoOpen] = useState(false);
   const queryClient = useQueryClient();
-  const activeOrder = useActiveOrder(CAM_ID);
+  const { order: activeOrder, settled: orderSettled } = useActiveOrderState(CAM_ID);
+  // 새로고침·재연결 뒤 오늘·이 LOT 의 기록을 다시 읽는다. LOT 은 걸린 오더 → 검사기 하트비트 순.
+  useLiveRestore({
+    camId: CAM_ID,
+    lot: activeOrder?.lot ?? status?.lot ?? null,
+    ready: orderSettled,
+  });
+  const tally = useLiveStore((s) => s.tally);
+  const pending = useLiveStore((s) => s.pending);
+  const restore = useLiveStore((s) => s.restore);
+  const restorePartial = useLiveStore((s) => s.restorePartial);
+  const missCodes = useLiveStore((s) => s.missCodes);
   // 진척은 MES 에서 온다 — MES 가 꺼져 있으면 진척만 빠진다(오류를 띄우지 않는다).
   const woProgress = useWorkOrderProgress(activeOrder?.work_order);
   const refreshOrder = () => {
@@ -171,6 +193,7 @@ function AppShell() {
             batch={latestBatch}
             onReview={setReviewing}
             onZoomImage={setZoomed}
+            onPickTube={(b) => setPickingKey(b.key)}
             frozen={health.frozen}
           />
         ) : (
@@ -182,6 +205,7 @@ function AppShell() {
             tolMinusMm={item?.tol_minus_mm}
             item={item}
             stage={status?.stage ?? null}
+            missCodes={latest?.id != null ? missCodes[latest.id] : null}
             frozen={health.frozen}
           />
         )}
@@ -196,10 +220,44 @@ function AppShell() {
         <AlarmBanner onReview={setReviewing} />
       </div>
 
-      <RecentFeed batches={batches} onSelect={setReviewing} />
+      <RecentFeed
+        batches={batches}
+        onSelect={setReviewing}
+        onSelectBatch={(b) => setPickingKey(b.key)}
+        tally={tally}
+        pending={pending}
+        restore={restore}
+        partial={restorePartial}
+        missCodes={missCodes}
+      />
+
+      {picking && !reviewing && (
+        <TubePicker
+          batch={picking}
+          onPick={(tube) => {
+            setPickingKey(null);
+            setReviewing(tube);
+          }}
+          onClose={() => setPickingKey(null)}
+        />
+      )}
 
       {reviewing && (
-        <ReviewDialog result={reviewing} onClose={() => setReviewing(null)} />
+        <ReviewDialog
+          // 다른 튜브로 옮기면 고른 값이 남지 않게 새로 연다.
+          key={reviewing.id ?? "review"}
+          result={reviewing}
+          stage={status?.stage ?? null}
+          onClose={() => setReviewing(null)}
+          onPickOther={
+            reviewingBatch
+              ? () => {
+                  setPickingKey(reviewingBatch.key);
+                  setReviewing(null);
+                }
+              : undefined
+          }
+        />
       )}
 
       {zoomed && <ImageZoom result={zoomed} onClose={() => setZoomed(null)} />}

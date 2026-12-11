@@ -31,6 +31,11 @@ export interface AlarmEvent {
     threshold?: number;
     /** 어느 스테이션의 알람인가(서버가 실어 준다). 2대 구성에서 화면 필터용. */
     cam_id?: string | null;
+    /**
+     * 화면이 스스로 되살린 알람(새로고침 뒤 미확인 불량이 남아 있을 때). 서버가 보내는
+     * 값이 아니다. 이미 한 번 울린 불량이라 소리는 다시 내지 않는다.
+     */
+    restored?: boolean;
   };
 }
 

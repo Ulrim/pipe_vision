@@ -182,3 +182,34 @@ export function tallyCodes(rows: InspectionResult[]): string | null {
     .map(([c, n]) => `${CODE_KO[c] ?? c} ${n}`)
     .join(" · ");
 }
+
+/**
+ * 미검 입력 때 고를 수 있는 불량 유형 — **그 검사 모드가 보는 항목만**(§7.2).
+ * 길이 검사에서 놓친 불량은 길이, 표면 검사에서는 유분기·변색·스크래치, 개수 확인에서는 개수.
+ * 모드를 모르면(단계 구분 이전의 옛 행) 전부 보여 준다 — 고를 수 없게 막는 것보다 낫다.
+ */
+export function missTypeOptions(stage: string | null | undefined): string[] {
+  if (stage === InspectionStage.CUT_LENGTH) return ["LEN"];
+  if (stage === InspectionStage.POST_WASH_SURFACE) return ["OIL", "DIS", "SCR"];
+  if (stage === InspectionStage.CRATE_COUNT) return ["COUNT"];
+  return ["LEN", "OIL", "DIS", "SCR", "COUNT"];
+}
+
+/**
+ * 미검으로 입력된 행의 불량 유형. 이 화면에서 고른 값(local)이 있으면 그것, 없으면
+ * 모드에서 하나로 정해질 때만(길이·개수) 그 값. 표면 검사는 셋 중 무엇이었는지
+ * 서버에 남지 않아 새로고침 뒤에는 알 수 없다 → 빈 배열.
+ */
+export function missCodesOf(
+  r: Pick<InspectionResult, "inspection_stage">,
+  local?: string[] | null,
+): string[] {
+  if (local && local.length > 0) return local;
+  const opts = r.inspection_stage ? missTypeOptions(r.inspection_stage) : [];
+  return opts.length === 1 ? opts : [];
+}
+
+/** "길이" · "유분기·변색" 처럼 유형 이름을 잇는다. 없으면 빈 문자열. */
+export function codesText(codes: string[]): string {
+  return codes.map(codeLabel).join("·");
+}

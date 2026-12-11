@@ -218,6 +218,13 @@ describe("App 통합 (WS → 카드 / NG 알람 / 재확인 PATCH)", () => {
           headers: { "Content-Type": "application/json" },
         });
       }
+      // 화면이 뜰 때 이전 기록을 다시 읽는 조회(GET /inspection?…)도 재확인 호출이 아니다.
+      if (url.includes("/inspection?")) {
+        return new Response("[]", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       reviewMock();
       expect(url).toContain("/inspection/77/review");
       expect(init?.method).toBe("PATCH");

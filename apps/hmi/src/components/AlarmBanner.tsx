@@ -51,6 +51,7 @@ export function AlarmBanner({ onReview }: AlarmBannerProps = {}) {
   const dismissAlarm = useLiveStore((s) => s.dismissAlarm);
   const acknowledge = useLiveStore((s) => s.acknowledgeConsecutive);
   const feed = useLiveStore((s) => s.feed);
+  const pending = useLiveStore((s) => s.pending);
   const batches = useBatches();
   const latestBatch = batches[0] ?? null;
 
@@ -60,7 +61,8 @@ export function AlarmBanner({ onReview }: AlarmBannerProps = {}) {
     if (!lastAlarm) return;
     if (lastAlarm.id !== lastAlarmId.current) {
       lastAlarmId.current = lastAlarm.id;
-      if (soundEnabled) beep();
+      // 새로고침 뒤 화면이 되살린 알람은 이미 한 번 울린 불량이다 — 다시 울리지 않는다.
+      if (soundEnabled && !lastAlarm.restored) beep();
     }
   }, [lastAlarm, soundEnabled]);
 
@@ -73,9 +75,12 @@ export function AlarmBanner({ onReview }: AlarmBannerProps = {}) {
   const batchAlarm = alarmBatch?.isBatch && alarmBatch.ngCount > 0 ? alarmBatch : null;
 
   // 알람이 가리키는 결과(화면 이력에 있으면). 재확인을 마쳤으면 붙잡아 둘 이유가 없다.
+  // 이력에서 밀려난 오래된 불량은 미확인 목록에서 찾는다(새로고침 뒤 되살린 알람).
   const alarmRow =
     lastAlarm && lastAlarm.id != null
-      ? (feed.find((r) => r.id === lastAlarm.id) ?? null)
+      ? (feed.find((r) => r.id === lastAlarm.id) ??
+        pending.find((r) => r.id === lastAlarm.id) ??
+        null)
       : null;
   // 다발이면 그 판의 불량을 **전부** 재확인했을 때.
   const alreadyReviewed = batchAlarm

@@ -13,15 +13,26 @@ import { fetchOpenWorkOrders, type MesWorkOrder } from "@/api/mes";
 export const ACTIVE_ORDER_KEY = "active-order";
 export const MES_WORK_ORDERS_KEY = "mes-work-orders";
 
-export function useActiveOrder(camId: string | null): ActiveOrderView | null {
-  const { data } = useQuery({
+export interface ActiveOrderState {
+  order: ActiveOrderView | null;
+  /** 첫 응답(성공이든 실패든)을 받았다 — "아직 모름" 과 "오더 없음" 을 가른다. */
+  settled: boolean;
+}
+
+export function useActiveOrderState(camId: string | null): ActiveOrderState {
+  const { data, isFetched } = useQuery({
     queryKey: [ACTIVE_ORDER_KEY, camId],
     queryFn: () => fetchActiveOrder(camId),
     refetchInterval: 15_000,
     retry: false,
   });
   // 응답이 오더 모양이 아니면(프록시 오류 등) 없는 것으로 본다.
-  return data && typeof data.item_code === "string" ? data : null;
+  const order = data && typeof data.item_code === "string" ? data : null;
+  return { order, settled: isFetched };
+}
+
+export function useActiveOrder(camId: string | null): ActiveOrderView | null {
+  return useActiveOrderState(camId).order;
 }
 
 export function useWorkOrderProgress(woNo: string | null | undefined): MesWorkOrder | null {

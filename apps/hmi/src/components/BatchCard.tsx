@@ -29,10 +29,15 @@
  *   못 보는 사람에게 통하지 않아 "✕ 번호를 누르면" 으로.
  * - 다발 사진이야말로 작아서 안 보인다 → 단일 카드처럼 눌러서 크게 본다.
  * - 재확인한 번호는 타일에 표시가 남는다.
+ *
+ * **미검 입력**: 양품 번호도 누른다 — 검사기가 양품으로 본 튜브가 실제로는 불량일 때다.
+ * 누르면 재확인 화면에서 불량 유형을 고르고 한 번 더 확인받는다. 입력한 번호에는 "미검" 이
+ * 붙는다. 48개를 넘는 판은 불량 번호만 보이므로 [양품 번호 고르기]로 번호판을 연다.
  */
 import type { InspectionResult } from "@aivis/shared-types";
 import { Verdict } from "@aivis/shared-types";
 import { tallyCodes } from "@/lib/stage";
+import { isMiss } from "@/lib/tally";
 import type { BatchGroup } from "@/lib/batching";
 import { CheckIcon, CrossIcon } from "./Icons";
 import { ImageView } from "./ImageView";
@@ -54,11 +59,19 @@ export interface BatchCardProps {
   onReview?: (r: InspectionResult) => void;
   /** 판정 이미지를 크게 보기 — 대표 튜브(모든 튜브가 같은 사진을 공유)를 넘긴다. */
   onZoomImage?: (r: InspectionResult) => void;
+  /** 번호판을 열어 튜브를 고르게 한다 — 불량 번호만 보이는 큰 판에서 양품 튜브의 미검 입력. */
+  onPickTube?: (batch: BatchGroup) => void;
   /** 새 결과가 들어올 길이 막혔다 — 마지막 판정을 흐리고 표지를 붙인다. */
   frozen?: boolean;
 }
 
-export function BatchCard({ batch, onReview, onZoomImage, frozen = false }: BatchCardProps) {
+export function BatchCard({
+  batch,
+  onReview,
+  onZoomImage,
+  onPickTube,
+  frozen = false,
+}: BatchCardProps) {
   const isNg = batch.verdict === Verdict.NG;
   const tally = tallyCodes(batch.tubes);
 
@@ -75,6 +88,7 @@ export function BatchCard({ batch, onReview, onZoomImage, frozen = false }: Batc
   const pendingReview = batch.tubes.filter(
     (t) => t.final_verdict === Verdict.NG && !t.manual_verdict,
   ).length;
+  const missCount = batch.tubes.filter(isMiss).length;
 
   return (
     <section
@@ -155,7 +169,7 @@ export function BatchCard({ batch, onReview, onZoomImage, frozen = false }: Batc
           )}
         </ul>
 
-        {(compact || (isNg && onReview)) && (
+        {(compact || onReview) && (
           <div className="flex-none text-hmi-sub font-bold text-gray-700">
             {compact && (
               <p data-testid="batch-compact-note">
@@ -174,6 +188,35 @@ export function BatchCard({ batch, onReview, onZoomImage, frozen = false }: Batc
                   </span>
                 )}
               </p>
+            )}
+            {/* 양품 튜브의 미검 입력. 번호가 다 보이면 그 번호를 누르고, 안 보이면 번호판을 연다. */}
+            {onReview && !compact && (
+              <p data-testid="batch-miss-hint">
+                <span className="mr-1 text-gray-500">
+                  <CheckIcon />
+                </span>
+                양품 번호를 누르면 놓친 불량(미검)을 입력합니다
+                {missCount > 0 && (
+                  <span className="ml-2 text-ng-fg" data-testid="batch-miss-count">
+                    · 미검 입력 {missCount}개
+                  </span>
+                )}
+              </p>
+            )}
+            {compact && onPickTube && (
+              <button
+                type="button"
+                onClick={() => onPickTube(batch)}
+                className="mt-2 min-h-tap w-full rounded-xl border-4 border-gray-400 bg-white px-4 text-hmi-body font-black text-gray-800 active:scale-95"
+                data-testid="batch-pick-tube"
+              >
+                양품 번호 고르기 — 미검 입력
+                {missCount > 0 && (
+                  <span className="ml-2 text-ng-fg" data-testid="batch-miss-count">
+                    (입력 {missCount}개)
+                  </span>
+                )}
+              </button>
             )}
           </div>
         )}
@@ -212,15 +255,20 @@ function TubeTile({
   big: boolean;
 }) {
   const isNg = tube.final_verdict === Verdict.NG;
-  const clickable = isNg && !!onReview;
+  // 양품 번호도 누른다 — 검사기가 놓친 불량(미검)을 입력하는 길이다.
+  const clickable = !!onReview;
   const reviewed = isNg && !!tube.manual_verdict;
+  const miss = isMiss(tube);
   const size = big ? "h-tap min-w-tap px-3" : "h-14 min-w-[3.5rem] px-2";
-  // 불량 = 빨강 채움(눌러야 할 것). 재확인을 마친 불량 = 흰 바탕 + 빨강 테두리(끝난 것).
-  const tone = !isNg
-    ? "border-gray-300 bg-white text-gray-500"
-    : reviewed
+  // 불량 = 빨강 채움(눌러야 할 것). 재확인을 마친 불량·미검으로 입력한 양품 = 흰 바탕 +
+  // 빨강 테두리(끝난 것).
+  const tone = isNg
+    ? reviewed
       ? "border-ng bg-white text-ng-fg"
-      : "border-ng bg-ng text-white";
+      : "border-ng bg-ng text-white"
+    : miss
+      ? "border-ng bg-white text-ng-fg"
+      : "border-gray-300 bg-white text-gray-500";
   return (
     <li>
       <button
@@ -231,18 +279,24 @@ function TubeTile({
         data-verdict={tube.final_verdict}
         data-tube-index={index}
         data-reviewed={reviewed ? "yes" : "no"}
+        data-miss={miss ? "yes" : "no"}
         aria-label={`${index + 1}번 튜브 ${isNg ? "불량" : "양품"}${
           reviewed ? ` · 재확인 ${tube.manual_verdict === Verdict.OK ? "양품" : "불량"}` : ""
-        }`}
+        }${miss ? " · 미검 입력됨" : ""}`}
         className={`flex items-center justify-center gap-1 rounded-xl border-4 text-hmi-body font-black tabular-nums ${size} ${tone} ${
           clickable ? "active:scale-95" : "cursor-default"
         }`}
       >
-        <span className="text-hmi-sub">{isNg ? <CrossIcon /> : <CheckIcon />}</span>
+        <span className="text-hmi-sub">{isNg || miss ? <CrossIcon /> : <CheckIcon />}</span>
         {index + 1}
         {reviewed && (
           <span className="ml-1 rounded bg-gray-800 px-1.5 text-hmi-cap font-bold text-white">
             확인
+          </span>
+        )}
+        {miss && (
+          <span className="ml-1 rounded bg-gray-800 px-1.5 text-hmi-cap font-bold text-white">
+            미검
           </span>
         )}
       </button>

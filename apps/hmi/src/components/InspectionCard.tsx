@@ -39,17 +39,24 @@
  * - 재확인을 저장해도 화면에 아무 흔적이 없었다 → "재확인 완료 · 실제 양품" 을 남긴다.
  * - 불량유형 뱃지는 사유 문장과 같은 말이라 뺐다(사유 문장이 유형·수치·기준을 다 말한다).
  * - ✓/✕ 는 글꼴에 따라 깨져 SVG 아이콘으로 바꿨다(components/Icons).
+ *
+ * **미검 입력**: 양품 판정에도 아래에 조용한(무채색) 버튼을 둔다 — 검사기가 양품으로 본
+ * 제품이 실제로는 불량일 때 누른다. 누르면 재확인 화면이 열리고, 거기서 불량 유형을 고르고
+ * 한 번 더 확인받는다(잘못 눌러도 바로 저장되지 않는다). 입력한 뒤에는 "미검 입력됨" 이 남는다.
  */
 import type { InspectionResult, ItemMaster } from "@aivis/shared-types";
 import { Verdict } from "@aivis/shared-types";
 import { CheckIcon, CrossIcon, ZoomIcon } from "./Icons";
 import { ImageView } from "./ImageView";
 import { ToleranceGauge } from "./ToleranceGauge";
+import { isMiss } from "@/lib/tally";
 import {
+  codesText,
   fmtSigned,
   isCountStage,
   isSurfaceStage,
   ngReason,
+  missCodesOf,
   rowCount,
   stageLabel,
   surfaceScores,
@@ -80,6 +87,8 @@ export interface InspectionCardProps {
   stage?: string | null;
   /** 개수 모드: 결과 행에 개수가 없을 때만 쓰는 보조값(옛 행·시험). */
   count?: CountInfo | null;
+  /** 이 건을 미검으로 입력할 때 작업자가 고른 불량 유형(이 화면에만 남는다). */
+  missCodes?: string[] | null;
   /**
    * 새 결과가 들어올 길이 막혔다(연결 끊김·검사기 응답 없음·카메라 오류).
    * 마지막 판정은 남기되 **지금 판정처럼 보이지 않게** 흐리고 표지를 붙인다.
@@ -99,22 +108,41 @@ export function FrozenTag() {
   );
 }
 
-/** 재확인 결과 한 줄. AI 판정과 같은지 다른지를 말로 적는다(오검·미검 대신 쉬운 말). */
-export function ReviewedNote({ result }: { result: InspectionResult }) {
+/**
+ * 재확인 결과 한 줄. AI 판정과 같은지 다른지를 말로 적는다.
+ * 검사기가 양품으로 본 것을 불량으로 입력한 건(미검)은 "미검 입력됨" 이라고 적는다 —
+ * 하단 이력 줄·튜브 번호의 표시와 같은 말이어야 같은 것으로 읽힌다.
+ */
+export function ReviewedNote({
+  result,
+  missCodes,
+}: {
+  result: InspectionResult;
+  missCodes?: string[] | null;
+}) {
   if (!result.manual_verdict) return null;
   const manualOk = result.manual_verdict === Verdict.OK;
   const same = result.manual_verdict === result.final_verdict;
+  const miss = isMiss(result);
+  const types = miss ? codesText(missCodesOf(result, missCodes)) : "";
   return (
     <div
-      className="flex items-center gap-2 rounded-xl border-2 border-gray-700 bg-white px-3 py-2 text-hmi-body font-black text-gray-900"
+      className={`flex items-center gap-2 rounded-xl border-2 bg-white px-3 py-2 text-hmi-body font-black ${
+        miss ? "border-ng text-ng-fg" : "border-gray-700 text-gray-900"
+      }`}
       data-testid="reviewed-note"
       data-manual={result.manual_verdict}
+      data-miss={miss ? "yes" : "no"}
     >
       <span className={manualOk ? "text-ok" : "text-ng"}>
         {manualOk ? <CheckIcon /> : <CrossIcon />}
       </span>
       <span className="min-w-0 truncate">
-        재확인 완료 · 실제 {manualOk ? "양품" : "불량"}
+        {miss ? (
+          <>미검 입력됨 · 실제 불량{types && `(${types})`}</>
+        ) : (
+          <>재확인 완료 · 실제 {manualOk ? "양품" : "불량"}</>
+        )}
         <span className="ml-2 text-hmi-sub font-bold text-gray-600">
           {same ? "검사기 판정과 같음" : "검사기 판정과 다름"}
         </span>
@@ -132,6 +160,7 @@ export function InspectionCard({
   item,
   stage,
   count,
+  missCodes,
   frozen = false,
 }: InspectionCardProps) {
   if (!result) {
@@ -274,7 +303,7 @@ export function InspectionCard({
           )}
 
           {/* 재확인을 입력했으면 그 사실을 남긴다 — 저장됐는지 화면에서 알 수 있어야 한다. */}
-          {reviewed && <ReviewedNote result={result} />}
+          {reviewed && <ReviewedNote result={result} missCodes={missCodes} />}
         </div>
 
         {isNg && onReview && (
@@ -290,6 +319,23 @@ export function InspectionCard({
             data-reviewed={reviewed ? "yes" : "no"}
           >
             {reviewed ? "재확인 다시 입력" : "재확인 입력"}
+          </button>
+        )}
+
+        {/* 양품 판정: 실제로는 불량일 때 누르는 버튼(미검 입력). 양품 화면은 조용해야 하므로
+            무채색 테두리 버튼으로 둔다 — 색은 이상 상태에만 쓴다. */}
+        {!isNg && onReview && (
+          <button
+            type="button"
+            onClick={() => onReview(result)}
+            className="flex min-h-tap w-full flex-none items-center justify-center gap-3 rounded-xl border-4 border-gray-400 bg-white px-4 text-hmi-body font-black text-gray-800 active:scale-95"
+            data-testid="open-miss"
+            data-reviewed={reviewed ? "yes" : "no"}
+          >
+            <span className="text-gray-500">
+              <CrossIcon />
+            </span>
+            {reviewed ? "재확인 다시 입력" : "실제로는 불량 — 미검 입력"}
           </button>
         )}
       </div>
