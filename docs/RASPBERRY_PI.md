@@ -81,6 +81,19 @@ sudo reboot
 
 ## 2. 소프트웨어 설치
 
+> **보통은 설치 스크립트 한 줄로 끝낸다(2026-12-11 기준).** 아래 수동 절차는 스크립트가 하는 일을
+> 풀어 쓴 참고용이다.
+>
+> ```bash
+> bash scripts/aivis-install.sh                # (B) 독립형 — API·DB·화면·워커 전부 + 부팅 자동시작
+> bash scripts/aivis-install.sh --worker-only  # (A) 워커만 — 2호기 이상 · 클라우드 연결
+> bash scripts/aivis.sh doctor                 # 설치 점검(PASS/주의/FAIL)
+> ```
+>
+> 스크립트는 저장소 경로·계정에 맞게 서비스를 등록하고, 독립형이면 이 장비만의 관리자 비밀번호·토큰
+> (`/etc/aivis/standalone.env`, 권한 600), 매일 DB 백업·자동 업데이트 타이머까지 놓는다
+> (`docs/OPERATIONS_PI.md` §1-2, §10-3).
+
 picamera2 와 그 의존(libcamera 바인딩)은 **시스템 패키지로만 제공**되며 pip 로 설치할 수 없다.
 따라서 워커 venv 는 반드시 `--system-site-packages` 로 만들어 시스템 picamera2/cv2 를 상속한다.
 
@@ -157,6 +170,10 @@ DB/Storage 를 그대로 재사용하므로 Pi 부담이 최소다.
 
 Pi 한 대에서 **api(sqlite) + 워커 + 정적 HMI** 를 함께 돌린다. postgres/minio 불필요.
 
+> **현장 설치는 `bash scripts/aivis-install.sh` 를 쓴다**(`docs/OPERATIONS_PI.md` §1-2). 아래처럼 손으로
+> 띄우면 부팅 자동시작·프로세스 감시·매일 백업이 없고, 관리자 비밀번호·토큰 서명키가 **공개된 기본값**으로
+> 뜬다. 아래는 구조를 이해하거나 개발 PC 에서 돌려 볼 때만 쓴다.
+
 1. api 실행(같은 Pi, 별도 venv 권장):
 
    ```bash
@@ -218,12 +235,12 @@ sudo nano /etc/aivis/worker.env
 
 ## 6. systemd 서비스 (상시 운영·자동 재시작)
 
-`deploy/aivis-vision-pi.service` 를 설치한다(경로/User 는 실제 배치에 맞게 확인).
+`deploy/aivis-vision-pi.service` 를 설치한다. 등록 스크립트가 저장소 경로·계정을 이 파이에 맞게 고쳐
+넣는다(그대로 복사하면 `/opt/aivis`·사용자 `pi` 를 가정한다).
 
 ```bash
-sudo cp /opt/aivis/deploy/aivis-vision-pi.service /etc/systemd/system/aivis-vision.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now aivis-vision.service
+sudo bash scripts/aivis-install-service.sh --worker     # aivis-vision.service 로 등록 + 자동 업데이트 타이머
+sudo nano /etc/aivis/worker.env && sudo systemctl restart aivis-vision.service
 
 systemctl status aivis-vision            # 상태
 journalctl -u aivis-vision -f            # 실시간 로그(proc_time_ms 등)

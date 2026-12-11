@@ -36,8 +36,10 @@ SupplementaryGroups=video render
 # 저장소 위치. 배치 경로가 다르면 설치 스크립트가 자동으로 바꿔 준다.
 WorkingDirectory=/opt/aivis
 
-# 선택적 환경파일(없어도 기동 — 앞의 '-' 가 그 뜻).
-# 예: AIVIS_HOME, AIVIS_CAMERA, AIVIS_ITEM_CODE, API_PORT, JWT_SECRET …
+# 환경파일(없어도 기동 — 앞의 '-' 가 그 뜻). 현장 설정과 비밀값이 여기 있다.
+# 예: AIVIS_HOME, AIVIS_CAMERA, AIVIS_ITEM_CODE, API_PORT …
+# 비밀값(AIVIS_ADMIN_PASSWORD · JWT_SECRET · AIVIS_SERVICE_TOKEN)은 설치 스크립트가 장비마다 무작위로
+# 만들어 넣는다(scripts/aivis-secrets.sh, 권한 600). 파일이 없으면 관리자 비밀번호가 공개된 기본값으로 뜬다.
 EnvironmentFile=-/etc/aivis/standalone.env
 Environment=AIVIS_HOME=/var/lib/aivis
 Environment=PYTHONUNBUFFERED=1

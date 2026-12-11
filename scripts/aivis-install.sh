@@ -10,9 +10,14 @@
 #   [3/6] 파이썬 환경 만들기 (검사 워커용 / API 용)
 #   [4/6] 화면 만들기 (작업자 화면 + 관리자 대시보드)
 #   [5/6] 부팅 자동실행 등록 — 전원만 켜면 검사가 시작됩니다
-#   [6/6] 시작 + 접속 주소 안내
+#         · 관리자 비밀번호·토큰을 이 장비만의 무작위 값으로 만든다(/etc/aivis/standalone.env, 주인만 읽기)
+#         · 매일 DB 백업(02:20)·자동 업데이트(03:30) 타이머, 시스템 로그 상한도 함께
+#   [6/6] 시작 + 설치 점검 + 접속 주소 안내
 #
 # 옵션:
+#   --worker-only  검사 워커만 설치한다 — 2호기 이상, 또는 API·화면이 클라우드에 있는 구성.
+#                  API 환경·화면 만들기를 건너뛰고 aivis-vision.service 로 등록한다. 끝나면
+#                  /etc/aivis/worker.env 에 서버 주소·토큰·카메라 이름을 적는다(안내가 나온다).
 #   --no-service   부팅 자동실행을 등록하지 않는다(수동 실행만)
 #   --no-build     화면 빌드를 건너뛴다(이미 만들어 둔 경우)
 #   --user NAME    서비스를 실행할 계정(기본: 지금 로그인한 계정)
@@ -29,6 +34,7 @@ REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 DO_SERVICE=true
 DO_BUILD=true
+WORKER_ONLY=false
 RUN_USER=""
 
 C_B=$'\033[1m'; C_G=$'\033[32m'; C_Y=$'\033[33m'; C_R=$'\033[31m'; C_0=$'\033[0m'
@@ -51,6 +57,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-service) DO_SERVICE=false ;;
     --no-build)   DO_BUILD=false ;;
+    --worker-only) WORKER_ONLY=true; DO_BUILD=false ;;
     --user)       RUN_USER="${2:-}"; shift ;;
     -h|--help)    usage; exit 0 ;;
     *) die "알 수 없는 옵션: $1  (도움말: bash scripts/aivis-install.sh --help)" ;;
@@ -74,6 +81,7 @@ echo "  ${C_B}AIVIS 설치${C_0}"
 echo "  저장소 : $REPO"
 echo "  계정   : $RUN_USER"
 echo "  자동실행 등록 : $($DO_SERVICE && echo 예 || echo 아니오)"
+$WORKER_ONLY && echo "  구성   : 워커 전용(검사만 — API·DB·화면은 1호기/클라우드)"
 echo "==============================================================="
 
 # =============================================================================
@@ -106,6 +114,15 @@ if command -v rpicam-hello >/dev/null 2>&1 || command -v libcamera-hello >/dev/n
     ok "카메라 인식됨"
   else
     warn "카메라가 인식되지 않습니다. 리본 케이블 방향/체결을 확인하세요(나중에 확인해도 됩니다)."
+  fi
+fi
+# 시간대 — 매일 백업·자동 업데이트 타이머가 '현장 시각 새벽' 에 돌려면 한국 시각이어야 한다.
+# (화면의 '오늘' 은 프로그램이 한국 시각으로 따로 계산하므로 이것과 무관하다.)
+if command -v timedatectl >/dev/null 2>&1; then
+  TZ_NAME="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+  if [ -n "$TZ_NAME" ] && [ "$TZ_NAME" != "Asia/Seoul" ]; then
+    warn "시간대가 $TZ_NAME 입니다. 매일 백업·자동 업데이트가 한국 새벽이 아닌 때에 돕니다."
+    warn "  한국 시각으로:  sudo timedatectl set-timezone Asia/Seoul"
   fi
 fi
 ok "준비 확인 완료"
@@ -156,13 +173,14 @@ if command -v apt-get >/dev/null 2>&1; then
   fi
 
   MISSING_BUILD=""
+  $WORKER_ONLY && PKGS_BUILD=""     # 워커 전용은 화면을 만들지 않는다 — node 가 필요 없다
   for p in $PKGS_BUILD; do
     apt_install_one "$p" || MISSING_BUILD="$MISSING_BUILD $p"
   done
   if [ -n "$MISSING_BUILD" ]; then
     warn "화면 빌드용 패키지를 설치하지 못했습니다:$MISSING_BUILD (화면 만들기를 건너뜁니다)"
     DO_BUILD=false
-  else
+  elif ! $WORKER_ONLY; then
     ok "빌드 도구 준비 완료"
   fi
 else
@@ -264,6 +282,9 @@ else
   warn "촬영하려면:  sudo apt install python3-picamera2   → 이 스크립트를 다시 실행"
 fi
 
+if $WORKER_ONLY; then
+  info "워커 전용 설치 — API 환경은 만들지 않습니다."
+else
 # (b) API — 독립된 환경(시스템 패키지 상속 불필요).
 API_VENV="$REPO/services/api/.venv-api"
 info "API 환경 확인…"
@@ -276,13 +297,16 @@ info "API 패키지 설치 중… (파이에서 수 분 걸립니다)"
 "${APIP[@]}" install -q -e "$REPO/packages/shared-types/python" \
   || die "[3/6] 공용 스키마 설치 실패(API)"
 ok "API 환경 준비 완료"
+fi
 
 # =============================================================================
 # [4/6] 화면 만들기
 # =============================================================================
 step "4/6" "화면 만들기 (작업자 화면 + 관리자 대시보드)"
 
-if ! $DO_BUILD; then
+if $WORKER_ONLY; then
+  info "워커 전용 설치 — 화면은 서버(1호기/클라우드)에 있습니다. 건너뜁니다."
+elif ! $DO_BUILD; then
   info "--no-build 지정 → 건너뜁니다."
 elif ! command -v npm >/dev/null 2>&1; then
   warn "npm 이 없어 건너뜁니다. 화면 없이 검사만 동작합니다."
@@ -611,12 +635,46 @@ fi
 # =============================================================================
 step "5/6" "부팅 자동실행 등록"
 
+# 자동실행을 등록하지 않아도 비밀값은 만든다 — 안 만들면 공개된 기본 비밀번호(aivis1234)로 뜬다.
+# (자동실행을 등록하는 경우는 aivis-install-service.sh 가 같은 일을 한다.)
+# 환경파일에서 값 하나 읽기(없으면 빈 값). 파일 주인이 이 계정이 아니면 sudo 로 읽는다.
+env_key() {  # KEY
+  local f="/etc/aivis/standalone.env"
+  [ -e "$f" ] || return 0
+  { cat "$f" 2>/dev/null || $SUDO cat "$f" 2>/dev/null; } | sed -n "s/^$1=//p" | tail -1
+}
+make_secrets() {
+  $SUDO bash "$SCRIPT_DIR/aivis-secrets.sh" --user "$RUN_USER" \
+    || warn "비밀값을 만들지 못했습니다 — 나중에:  sudo bash scripts/aivis-secrets.sh"
+}
+
 SERVICE_OK=false
-if ! $DO_SERVICE; then
+if $WORKER_ONLY; then
+  # 워커 전용: aivis-vision.service 로 등록한다. 환경파일(/etc/aivis/worker.env)에 서버 주소·토큰을
+  # 적기 전에는 시작하지 않는다 — 남은 일은 등록 스크립트가 화면에 적어 준다.
+  if ! $DO_SERVICE; then
+    info "--no-service 지정 → 등록하지 않습니다."
+  elif ! command -v systemctl >/dev/null 2>&1; then
+    warn "이 시스템에는 systemd 가 없어 자동실행을 등록할 수 없습니다."
+  elif $SUDO bash "$SCRIPT_DIR/aivis-install-service.sh" --worker --user "$RUN_USER"; then
+    ok "워커 전용 등록 완료"
+  else
+    warn "등록에 실패했습니다. 위 메시지를 확인하세요."
+  fi
+  echo
+  echo "==============================================================="
+  echo "  ${C_G}${C_B}워커 전용 설치가 끝났습니다${C_0}"
+  echo "   화면(작업자·대시보드)은 서버 주소에서 엽니다 — 이 파이에는 화면이 없습니다."
+  echo "   위 '★ 남은 일' 이 나왔다면 그대로 한 뒤:  bash scripts/aivis.sh doctor"
+  echo "==============================================================="
+  exit 0
+elif ! $DO_SERVICE; then
   info "--no-service 지정 → 등록하지 않습니다. 수동 실행:  bash scripts/aivis.sh start"
+  make_secrets
 elif ! command -v systemctl >/dev/null 2>&1; then
   warn "이 시스템에는 systemd 가 없어 자동실행을 등록할 수 없습니다."
   info "수동 실행:  bash scripts/aivis.sh start"
+  make_secrets
 else
   info "전원을 켜면 검사가 저절로 시작되도록 등록합니다."
   if $SUDO bash "$SCRIPT_DIR/aivis-install-service.sh" --user "$RUN_USER" --no-start; then
@@ -636,15 +694,26 @@ if $SERVICE_OK; then
   info "서비스 시작 중…"
   $SUDO systemctl restart aivis-standalone.service \
     || die "[6/6] 서비스 시작 실패 — 로그:  journalctl -u aivis-standalone -n 50"
-  # 기동 대기(파이에서는 수십 초 걸릴 수 있다).
+  # 기동 대기(파이에서는 수십 초 걸릴 수 있다). curl 이 없는 이미지도 있어 파이썬으로 본다.
+  # 포트를 환경파일에서 바꿨으면 그 포트를 본다.
+  API_PORT_EFF="$(env_key API_PORT)"
+  API_PORT_EFF="${API_PORT_EFF:-8000}"
   info "기동 확인 중… (최대 3분)"
   READY=false
   for _ in $(seq 1 90); do
-    if curl -sf "http://127.0.0.1:8000/health" >/dev/null 2>&1; then READY=true; break; fi
+    if python3 -c 'import sys, urllib.request; urllib.request.urlopen("http://127.0.0.1:%s/health" % sys.argv[1], timeout=3)' \
+         "$API_PORT_EFF" >/dev/null 2>&1; then READY=true; break; fi
     sleep 2
   done
   if $READY; then
     ok "검사 시스템이 시작되었습니다"
+    # 백업이 이 파이에서 실제로 되는지 지금 한 번 해 본다(폴더 권한 문제를 첫날 밤이 아니라 지금 잡는다).
+    bash "$SCRIPT_DIR/aivis.sh" backup >/dev/null 2>&1 \
+      || warn "DB 백업을 해 보지 못했습니다 — 확인:  bash scripts/aivis.sh backup"
+    # 설치가 제대로 됐는지 한 번에 본다(아무것도 바꾸지 않는다). 워커가 뜰 시간을 조금 준다.
+    sleep 8
+    echo
+    bash "$SCRIPT_DIR/aivis-doctor.sh" || warn "위 [FAIL] 줄을 확인하세요. 고친 뒤 다시 보기:  bash scripts/aivis.sh doctor"
   else
     warn "아직 응답이 없습니다. 잠시 후 다시 확인하세요:  bash scripts/aivis.sh status"
     warn "문제가 계속되면 로그:  journalctl -u aivis-standalone -n 50"
@@ -664,12 +733,21 @@ echo "   작업자 화면 (HMI)   http://$IP:5173"
 echo "   관리자 대시보드      http://$IP:5174"
 echo "   파이 화면에서는      http://localhost:5173"
 echo
-echo "   로그인   아이디: admin   비밀번호: aivis1234"
-echo "   ${C_Y}첫 로그인 후 비밀번호를 바꾸세요.${C_0}"
+# 관리자 비밀번호는 이 장비만의 무작위 값이다(공개된 기본값 aivis1234 를 더는 쓰지 않는다).
+ADMIN_PW="$(env_key AIVIS_ADMIN_PASSWORD)"
+if [ -n "$ADMIN_PW" ]; then
+  echo "   로그인   아이디: admin   비밀번호: ${C_B}$ADMIN_PW${C_0}"
+  echo "   ${C_Y}이 장비만의 비밀번호입니다. 적어 두세요.${C_0}  다시 보기: bash scripts/aivis.sh password"
+else
+  echo "   로그인   아이디: admin   비밀번호: 쓰시던 값 그대로"
+  echo "   ${C_Y}처음 값(aivis1234)을 그대로 쓰고 있다면 공개된 값입니다 — 바꾸세요:${C_0}"
+  echo "            bash scripts/aivis.sh password reset"
+fi
 echo "---------------------------------------------------------------"
 if $SERVICE_OK; then
   echo "   ${C_G}전원을 켜면 자동으로 시작됩니다.${C_0}"
-  echo "   이후 업데이트는 관리자 대시보드 → '프로그램 업데이트' 에서 버튼으로."
+  echo "   새 버전은 매일 새벽 자동으로 받습니다(검사 중이면 건너뜀). 검사 DB 도 매일 백업합니다."
+  echo "   문제가 생기면:  bash scripts/aivis.sh doctor   (무엇이 잘못됐는지 한 번에)"
 else
   echo "   시작/중지/상태 확인:  bash scripts/aivis.sh"
 fi

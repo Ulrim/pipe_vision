@@ -17,6 +17,9 @@
 | 지금 상태 보기 | `bash ~/pipe_vision/scripts/aivis.sh status` |
 | 실시간 모니터 | `bash ~/pipe_vision/scripts/aivis.sh monitor` |
 | 사무실 PC 접속 주소 | `bash ~/pipe_vision/scripts/aivis.sh urls` |
+| **뭔가 이상하다 / 전화 지원** | `bash ~/pipe_vision/scripts/aivis.sh doctor` — 빠진 것·잘못된 것을 PASS/주의/FAIL 로 한 번에(§6-4) |
+| 관리자 비밀번호 보기·다시 만들기 | `bash ~/pipe_vision/scripts/aivis.sh password` · `password reset`(§7-6) |
+| 정전 뒤 DB 가 깨졌다 | `bash ~/pipe_vision/scripts/aivis.sh restore` — 백업에서 되살리기(§11-3) |
 
 > `~/pipe_vision` 은 저장소를 내려받은 위치다. `/opt/aivis` 등 다른 곳에 두었으면
 > 그 경로로 바꿔 읽는다. 아래 예시는 모두 **저장소 폴더 안에서** 실행한다고 가정한다:
@@ -103,8 +106,8 @@ cd ~/pipe_vision && git status    # 아니면 "not a git repository"
 | 2/6 | 필요한 프로그램 설치 (python, 카메라·영상 라이브러리, node) |
 | 3/6 | 검사 프로그램 환경 만들기 |
 | 4/6 | 화면 만들기 (작업자 화면 + 관리자 대시보드) |
-| 5/6 | **부팅 자동실행 등록** — 전원만 켜면 검사 시작 |
-| 6/6 | 시작 + 접속 주소 안내 |
+| 5/6 | **부팅 자동실행 등록** — 전원만 켜면 검사 시작. 함께: 이 장비만의 **관리자 비밀번호·토큰 만들기**, 매일 **DB 백업**(02:20)·**자동 업데이트**(03:30) 타이머, 시스템 로그 상한 |
+| 6/6 | 시작 + **설치 점검**(§6-4) + 접속 주소 안내 |
 
 끝나면 이런 안내가 나옵니다:
 
@@ -116,12 +119,33 @@ cd ~/pipe_vision && git status    # 아니면 "not a git repository"
    관리자 대시보드      http://192.168.0.42:5174
    파이 화면에서는      http://localhost:5173
 
-   로그인   아이디: admin   비밀번호: aivis1234
-   첫 로그인 후 비밀번호를 바꾸세요.
+   로그인   아이디: admin   비밀번호: k7pm-x2vq-9dhn
+   이 장비만의 비밀번호입니다. 적어 두세요.  다시 보기: bash scripts/aivis.sh password
 ---------------------------------------------------------------
    전원을 켜면 자동으로 시작됩니다.
 ===============================================================
 ```
+
+> **관리자 비밀번호는 장비마다 다르다(2026-12-11).** 종전에는 모든 파이가 같은 값(`aivis1234`)으로
+> 나갔고 그 값이 공개 저장소에 적혀 있었다. 이제 설치할 때 무작위로 만들어 `/etc/aivis/standalone.env`
+> (서비스 계정만 읽기)에 둔다. 위 예시의 값은 예시일 뿐이다 — **화면에 나온 값을 적어 둔다.**
+> 잊었으면 §7-6. 그 전에 설치한 파이는 아래 '이미 설치한 파이' 를 한 번 해 준다.
+
+바로 위에 **설치 점검** 결과가 함께 나온다. `[FAIL]` 이 있으면 그 줄 아래 `→` 를 따라 한다(§6-4).
+
+#### 이미 설치한 파이(2026-12-11 이전) — 한 번만
+
+```bash
+cd ~/pipe_vision
+sudo bash scripts/aivis-install-service.sh     # 빠진 것만 채운다: 비밀값 · 매일 백업 · 자동 업데이트 · 로그 상한
+bash scripts/aivis.sh restart                  # 새 값 적용(화면은 한 번 다시 로그인)
+bash scripts/aivis.sh password reset           # 관리자 비밀번호가 아직 aivis1234 라면 — 새 값이 화면에 나온다
+bash scripts/aivis.sh doctor                   # 확인
+```
+
+- 이미 있는 값은 바꾸지 않는다. 관리자 비밀번호는 `password reset` 을 직접 칠 때만 바뀐다.
+- 카메라가 2대 이상 붙어 운영 중이면 **워커 토큰은 만들지 않는다**(만들면 2호기가 끊긴다) — 화면 안내대로
+  `--service-token` 으로 만들고 2호기 `worker.env` 에 같은 값을 적은 뒤 두 대를 함께 재시작한다(§10-3).
 
 **이제 파이 전원을 껐다 켜도 검사가 저절로 시작됩니다.** 확인하려면 파이를
 재부팅한 뒤 1~2분 기다렸다가 위 주소로 접속해 보세요.
@@ -138,6 +162,7 @@ cd ~/pipe_vision && git status    # 아니면 "not a git repository"
 
 #### 옵션 (필요할 때만)
 ```bash
+bash scripts/aivis-install.sh --worker-only  # 워커 전용(2호기 이상·클라우드 연결) — §10-3
 bash scripts/aivis-install.sh --no-service   # 자동실행 등록 없이 설치만
 bash scripts/aivis-install.sh --no-build     # 화면 만들기 건너뛰기(빠름)
 bash scripts/aivis-install.sh --help         # 도움말
@@ -322,8 +347,13 @@ cd ~/pipe_vision/services/vision
 sudo bash scripts/aivis-install-service.sh
 ```
 
-- 현재 저장소 경로와 로그인 사용자를 자동으로 유닛에 반영한다.
+- 현재 저장소 경로와 로그인 사용자를 자동으로 유닛에 반영한다. **저장소 폴더를 옮겼으면 다시 실행한다**
+  (옛 경로를 가리키는 서비스는 뜨지 않는다 — `aivis.sh doctor` 가 잡아 준다).
 - 등록 후에는 크래시가 나도 systemd 가 자동 재시작한다(`Restart=always`).
+- 함께 하는 일(2026-12-11): ① 비밀값 준비(`scripts/aivis-secrets.sh` — 있는 값은 그대로) ② **매일 DB 백업
+  타이머**(§11-3) ③ 자동 업데이트 타이머(§5-0) ④ 시스템 로그 상한 300MB(`/etc/systemd/journald.conf.d/aivis.conf`).
+  빼려면 `--no-secrets` `--no-backup` `--no-autoupdate`. 하나만 추가: `--backup-only` `--autoupdate-only`.
+- 여러 번 실행해도 된다(이미 된 것은 그대로 둔다).
 - 해제하려면:
   ```bash
   sudo bash scripts/aivis-install-service.sh --uninstall
@@ -370,10 +400,14 @@ bash scripts/aivis.sh
    3) 재시작               4) 상태 보기
    5) 실시간 모니터        6) 프로그램 업데이트
    7) 로그 보기            8) 접속 주소 표시
-   9) 검사 DB 백업(지금)
+   9) 검사 DB 백업(지금)  10) 설치 점검(문제 찾기)
+  11) 자동 업데이트 상태   12) 백업에서 되살리기
+  13) 관리자 비밀번호 보기
    0) 종료
+---------------------------------------------------------------
+   자동 업데이트: 켜짐(매일 03:30) · 마지막 12-11 03:31 — 이미 최신 버전입니다.
 ```
-번호를 누르고 Enter 만 치면 된다. 명령을 직접 쓰고 싶으면:
+번호를 누르고 Enter 만 치면 된다. 맨 아래 줄이 자동 업데이트 상태다. 명령을 직접 쓰고 싶으면:
 
 ```bash
 bash scripts/aivis.sh start      # 시작
@@ -384,7 +418,13 @@ bash scripts/aivis.sh monitor    # 실시간 모니터 (Ctrl+C 로 종료)
 bash scripts/aivis.sh logs       # 로그 실시간 보기 (Ctrl+C 로 종료)
 bash scripts/aivis.sh urls       # 사무실 PC 접속 주소
 bash scripts/aivis.sh backup     # 검사 DB 백업(§11-3)
+bash scripts/aivis.sh restore    # 백업에서 되살리기(§11-3)
+bash scripts/aivis.sh doctor     # 설치 점검(§6-4)
+bash scripts/aivis.sh password   # 관리자 비밀번호 보기 · password reset = 새로 만들기(§7-6)
 ```
+
+이 메뉴는 `/etc/aivis/standalone.env` 에 적힌 포트·데이터 폴더를 읽는다(2026-12-11 — 종전에는 기본값만 봐서
+포트를 바꾼 현장에서 "API 응답 없음" 으로 잘못 나왔다).
 
 부팅 자동시작을 등록했으면 systemd 로, 안 했으면 백그라운드 직접 실행으로
 **알아서 분기**하므로 담당자는 신경 쓸 필요가 없다.
@@ -400,11 +440,11 @@ bash scripts/aivis.sh urls
    작업자 화면 (HMI)   http://192.168.0.31:5173
    관리자 대시보드      http://192.168.0.31:5174
    API/문서             http://192.168.0.31:8000   (문서: /docs)
-   로그인   아이디: admin   비밀번호: aivis1234
+   로그인   아이디: admin   비밀번호: 설치 때 안내된 값  (다시 보기: bash scripts/aivis.sh password)
 ```
 - 파이의 실제 IP 를 읽어 표시한다. 사무실 PC 브라우저 주소창에 그대로 입력한다.
 - 파이와 PC 가 **같은 네트워크**에 있어야 한다.
-- 비밀번호는 최초 로그인 후 반드시 변경한다(대시보드 > 사용자 관리).
+- 비밀번호는 화면에 찍지 않는다(현장 모니터에 그대로 보인다). 보기·다시 만들기는 §7-6.
 - IP 가 자꾸 바뀌면 공유기에서 파이 MAC 에 **고정 IP(DHCP 예약)** 를 설정한다.
 - **현장 측정값은 전부 이 웹 화면에 나온다.** 작업자 화면은 지금 판정 1건을 크게,
   관리자 대시보드는 첫 화면 **실시간 현황**(카메라 여러 대를 나란히 — §10-5)과
@@ -567,6 +607,74 @@ python3 scripts/aivis-monitor.py --user admin --password <비밀번호>
 | 처리속도 p95 | 300ms 이하 | 초과 지속 시 개발사 문의(ROI·모델 조정) |
 | MES 미전송 | 0 | 계속 쌓이면 네트워크/MES 점검 |
 
+### 6-4. 설치 점검 — `aivis.sh doctor` (2026-12-11)
+
+"뭔가 안 된다" 는 전화를 받으면 **이것부터** 돌리게 한다. 아무것도 바꾸지 않고(읽기만), 검사 중에 돌려도 된다.
+
+```bash
+bash scripts/aivis.sh doctor          # 30초 안에 끝난다
+bash scripts/aivis.sh doctor --full   # 검사 DB 가 300MB 를 넘어도 무결성 검사까지(몇 분)
+```
+```
+── 5. 부팅 자동시작 · 매일 타이머 ──
+[PASS] 서비스 등록됨: aivis-standalone.service
+[PASS] 지금 실행 중(active)
+[주의] 매일 DB 백업 타이머가 등록돼 있지 않습니다.
+       → sudo bash scripts/aivis-install-service.sh --backup-only
+── 6. 응답(포트) ──
+[FAIL] 관리자(admin)가 공개된 기본 비밀번호(aivis1234)로 로그인됩니다.
+       → sudo bash scripts/aivis-secrets.sh --reset-admin-password
+…
+  결과: FAIL 1 · 주의 1 · PASS 27   — [FAIL] 줄의 '→' 를 위에서부터 따라 하세요.
+```
+
+| 구분 | 보는 것 |
+|---|---|
+| 프로그램 | 저장소·버전, 필수 파일, 손댄 파일 |
+| 파이썬 환경 · 화면 | 워커/API 환경이 실제로 import 되는가, 카메라 라이브러리, 화면 빌드 |
+| 설정 · 비밀값 | 환경파일 권한 600, 토큰 서명키·워커 토큰이 있는가(공개된 기본값·예시 값이면 FAIL) |
+| 자동시작 · 타이머 | 서비스 등록·경로(폴더를 옮겼는가)·enabled·active·반복 재시작, 워커 전용 유닛과 충돌, **백업·자동 업데이트 타이머**, 마지막 자동 업데이트 결과, 카메라 그룹 |
+| 응답 | API·MES·화면 포트, **기본 비밀번호로 로그인되는가**, 검사 워커 하트비트 |
+| 저장 · DB · 백업 | 데이터 폴더 주인, 디스크·inode 여유, 미전송·거부된 결과, **검사 DB 무결성**, 마지막 백업 시각 |
+| 시계 | 인터넷 시각 동기, 시간대(Asia/Seoul) |
+| 장비 | 카메라 인식, 저전압·스로틀 기록, CPU 온도, 메모리, 로그 상한 |
+
+- `[FAIL]` = 검사가 안 되거나 보안 구멍. `[주의]` = 검사는 되지만 곧 문제가 된다. 각 줄 아래 `→` 가 조치다.
+- 워커 전용 파이(2호기 이상)에서도 같은 명령이다 — 서버 연결·토큰·스풀을 본다.
+- 종료 코드: FAIL 이 없으면 0. 원격 점검 스크립트에서 쓸 수 있다.
+
+### 6-5. 사람이 없어도 프로그램이 스스로 하는 일
+
+| 상황 | 스스로 하는 일 | 설정 |
+|---|---|---|
+| 프로그램(검사 워커)이 죽음 | systemd 가 10초 뒤 전체를 다시 띄운다 | `Restart=always` |
+| **API 만 죽거나 멈춤** | 런처가 알아채 **API 만** 몇 초 뒤 다시 띄운다(2026-12-11 — 종전에는 워커만 살아 화면·저장이 사람이 재시작할 때까지 멈췄다). 그 사이 검사는 계속되고 결과는 스풀에 쌓였다가 올라간다. 살아는 있는데 `/health` 가 30초 간격으로 6번 연속 답이 없으면 끝내고 다시 띄운다. 띄울 때마다 바로 죽기를 8번 되풀이하면 전체를 내려 systemd 가 처음부터 다시 한다 | `AIVIS_HEALTH_FAILS`(0=끔) · `AIVIS_HEALTH_INTERVAL_S` |
+| MES·화면 서버만 죽음 | 그것만 다시 띄운다(15초 → 최대 10분 간격). 검사는 멈추지 않는다 | — |
+| 서버·네트워크 끊김 | 워커가 결과·사진을 스풀에 쌓았다가 다시 보낸다(상한 512MB) | `AIVIS_SPOOL_MAX_MB` |
+| 사진으로 디스크가 참 | API 가 보관기한대로 지우고, 여유 2GB 밑이면 오래된 것부터 더 지운다(§7-2) | `AIVIS_RETAIN_*` |
+| 로그가 쌓임 | 시스템 로그 300MB·3개월 상한. 자동 업데이트 기록 등은 매일 백업 때 잘라 둔다 | `/etc/systemd/journald.conf.d/aivis.conf` |
+| SD 카드 고장 대비 | 매일 02:20 검사 DB·MES DB 백업(최근 14개) — **USB·NAS 로 옮겨 두기를 권한다**(§11-3) | `AIVIS_BACKUP_DIR` · `AIVIS_BACKUP_KEEP` |
+| 새 버전 | 매일 03:30 확인·적용, 실패하면 되돌림(§5-0) | `AIVIS_AUTO_UPDATE` |
+| 정전 뒤 시계 | 파이에는 배터리 시계가 없다. 부팅 직후 인터넷 시각이 맞춰질 때까지 최대 20초 기다렸다가 워커를 띄우고, 안 맞으면 로그에 경고만 남기고 검사한다 | `AIVIS_CLOCK_WAIT_S`(0=안 기다림) |
+
+그 밖의 환경변수(2026-12-11 추가, 보통은 건드리지 않는다): `AIVIS_SUPERVISE_POLL_S=5`(런처가 프로세스를
+살피는 주기), `AIVIS_API_QUICK_DEATHS_MAX=8`(API 가 띄우자마자 죽기를 이만큼 되풀이하면 전체 종료), `AIVIS_ENV_FILE`(메뉴·점검·비밀값 스크립트가 읽는 환경파일 — 기본 `/etc/aivis/standalone.env`),
+`AIVIS_SYSTEMD_ROOT`·`AIVIS_WORKER_ENV_FILE`(설치 스크립트를 임시 폴더에서 시험할 때만).
+
+**스스로 못 하는 것**: 파이 자체가 멈춘 경우(커널 멈춤·전원), 카메라 케이블 빠짐, SD 카드 고장. 파이가
+통째로 멈추는 일이 잦은 현장은 하드웨어 워치독을 켠다(선택 — **한 대에서 먼저 확인**한 뒤 넓힌다. 15초 넘게
+응답이 없으면 파이가 스스로 재부팅한다):
+
+```bash
+sudo mkdir -p /etc/systemd/system.conf.d
+printf '[Manager]\nRuntimeWatchdogSec=15s\nRebootWatchdogSec=5min\n' | sudo tee /etc/systemd/system.conf.d/aivis-watchdog.conf
+sudo systemctl daemon-reexec        # 끄려면 그 파일을 지우고 같은 명령
+```
+
+**인터넷이 없는 현장의 시계**: 정전 뒤에는 '꺼질 때의 시각' 으로 돌아가 검사 시각이 틀어진다. 사내에 시각
+서버가 있으면 `/etc/systemd/timesyncd.conf` 의 `NTP=` 에 적고, 없으면 RTC 모듈(DS3231 등)을 단다.
+`aivis.sh doctor` 의 '시계' 줄이 `[주의]` 면 이 경우다.
+
 ---
 
 ## 7. 자주 겪는 문제와 대처
@@ -616,7 +724,7 @@ bash scripts/aivis-clean-images.sh --yes
 검사 이력(DB)·통계·KPI 는 그대로 남는다. 사라지는 것은 이미지뿐이고,
 화면에서는 "이미지 없음" 으로 표시된다.
 
-보관 기간을 바꾸려면 `/etc/default/aivis` (또는 서비스 환경파일)에 넣는다:
+보관 기간을 바꾸려면 `/etc/aivis/standalone.env`(서비스 환경파일)에 넣고 `bash scripts/aivis.sh restart`:
 
 | 환경변수 | 기본 | 뜻 |
 |---|---|---|
@@ -630,7 +738,7 @@ bash scripts/aivis-clean-images.sh --yes
 0 으로 두면 그 분류는 기간으로 지우지 않는다(긴급 정리 대상에는 여전히 포함).
 
 근본 대책: 외장 SSD/USB 를 `/var/lib/aivis` 로 마운트하면 보관 기간을 넉넉히
-늘릴 수 있다. 백업은 `bash scripts/backup.sh`.
+늘릴 수 있다. DB 백업은 `bash scripts/aivis.sh backup`(§11-3 — `scripts/backup.sh` 는 Docker 구성용이다).
 
 ### 7-2-1. 검사 모드 (길이 / 표면 / 개수) — 한 모드는 한 가지만 봅니다
 
@@ -722,10 +830,34 @@ ping <파이IP>                     # 사무실 PC 에서 파이가 보이는지
 USB 허브·연장선을 거치지 않는지 확인한다. 전원 부족은 카메라 오류·데이터 손상의
 흔한 원인이다.
 
-### 7-6. 로그인 비밀번호를 잊었다
-`AIVIS_ADMIN_PASSWORD` 로 시드된 관리자 계정을 쓴다. 값을 모르면 개발사에 문의한다
-(초기값 `aivis1234`). 운영 중 변경한 비밀번호는 DB 에만 있으므로 개발사도 복구할 수
-없고, 관리자 계정 재시드가 필요하다.
+### 7-6. 로그인 비밀번호를 잊었다 / 바꾸고 싶다
+
+```bash
+bash scripts/aivis.sh password          # 설치 때 만든 처음 비밀번호 보기
+bash scripts/aivis.sh password reset    # 새 무작위 비밀번호로 바꾼다(sudo 비밀번호를 물어본다) — 새 값이 화면에 나온다
+```
+
+- `reset` 은 DB 의 관리자(admin) 비밀번호와 `/etc/aivis/standalone.env` 의 기록을 함께 바꾼다. 프로그램을
+  멈추지 않는다. 워커 토큰이 없는 옛 설치에서는 화면 안내대로 한 번 재시작한다.
+- 대시보드에는 아직 **비밀번호를 바꾸는 화면이 없다** — 바꾸는 방법은 이 명령뿐이다.
+- 2026-12-11 이전에 설치한 파이의 처음 값은 `aivis1234`(공개된 값)다. `aivis.sh doctor` 가 FAIL 로 알려 준다.
+- 비밀값 세 가지(관리자 초기 비밀번호 `AIVIS_ADMIN_PASSWORD` · 토큰 서명키 `JWT_SECRET` · 워커 토큰
+  `AIVIS_SERVICE_TOKEN`)는 `/etc/aivis/standalone.env`(권한 600)에 있다. 전부 보기: `sudo bash scripts/aivis-secrets.sh --show`.
+  이 파일은 저장소 밖이라 업데이트로 바뀌지 않는다. **SD 카드를 새로 구우면 사라지므로** 값을 따로 적어 둔다.
+
+### 7-7. 정전 뒤에 켜지지 않는다 / 화면이 안 뜬다
+
+```bash
+bash scripts/aivis.sh doctor       # 무엇이 FAIL 인지부터
+```
+
+| doctor 가 말하는 것 | 조치 |
+|---|---|
+| `검사 DB 가 손상됐습니다` / `읽지 못했습니다` | `bash scripts/aivis.sh restore` — 백업에서 되살린다(§11-3). 로그에는 `검사 DB 를 열 수 없습니다(파일 손상…)` 로 나온다 |
+| `지금 실행 중이 아닙니다` | `bash scripts/aivis.sh start`, 안 되면 `bash scripts/aivis.sh logs` 의 마지막 `ERROR` 줄 |
+| `켠 뒤로 N번 저절로 다시 시작` | 무언가 반복해서 죽는다 — `→` 의 명령으로 원인 줄을 찾아 개발사에 전달 |
+| `시계가 인터넷 시각과 맞춰지지 않았습니다` | 네트워크 연결. 그동안 찍힌 검사 시각은 틀릴 수 있다(§6-5) |
+| `저전압/스로틀이 있었습니다` | 정품 5V/3A 어댑터 — 정전이 아니라 전원 부족으로 꺼졌을 수 있다(§7-5) |
 
 ---
 
@@ -737,7 +869,13 @@ USB 허브·연장선을 거치지 않는지 확인한다. 전원 부족은 카�
 | `scripts/aivis-update.sh` | 원클릭 업데이트 + 롤백 |
 | `scripts/aivis-autoupdate.sh` | 자동 업데이트(매일 새벽 타이머 — 검사 중 건너뜀, 시험 통과 확인, 실패 시 되돌림) |
 | `scripts/aivis-monitor.py` | 터미널 실시간 모니터(표준 라이브러리만 사용) |
-| `scripts/aivis-install-service.sh` | 부팅 자동시작 등록/해제 |
+| `scripts/aivis-install-service.sh` | 부팅 자동시작 등록/해제 + 비밀값·매일 백업·자동 업데이트·로그 상한(`--worker` = 워커 전용 파이) |
+| `scripts/aivis-doctor.sh` | 설치 점검(`aivis.sh doctor`) — PASS/주의/FAIL |
+| `scripts/aivis-secrets.sh` | 관리자 비밀번호·토큰 서명키·워커 토큰 만들기/보기/다시 만들기 |
+| `scripts/restore.sh --sqlite` | 백업에서 DB 되살리기(`aivis.sh restore` 가 부른다) |
+| `scripts/aivis-clean-images.sh` | 디스크가 이미 가득 찼을 때 사진 긴급 정리(§7-2) |
+| `deploy/aivis-backup.{service,timer}` · `aivis-autoupdate.{service,timer}` | 매일 백업 · 자동 업데이트 타이머 |
+| `/etc/aivis/standalone.env` | 설정·비밀값(권한 600). 워커 전용 파이는 `/etc/aivis/worker.env` |
 | `scripts/aivis-standalone.sh` | 실제 스택 기동(위 스크립트들이 호출) |
 | `deploy/aivis-standalone.service` | 독립형 systemd 유닛(전체 스택) |
 | `deploy/aivis-vision-pi.service` | 엣지→클라우드 유닛(워커 전용, 동시 사용 금지) |
@@ -856,31 +994,41 @@ API 를 어디에 둘지 두 가지가 있다. **둘 중 하나를 정해야 한
 # /etc/aivis/standalone.env  (1호기)
 AIVIS_CAM_ID=PI-CAM1
 AIVIS_INSPECTION_STAGE=CUT_LENGTH
-# AIVIS_SERVICE_TOKEN=<긴 무작위 문자열>   # 선택. 적으면 API 가 워커 호출에 이 토큰을 요구한다
+# AIVIS_SERVICE_TOKEN=…   ← 설치기가 이미 만들어 넣었다(2026-12-11). 2호기에 같은 값을 적는다
 ```
 ```bash
 sudo systemctl restart aivis-standalone
+sudo bash scripts/aivis-secrets.sh --show     # 2호기에 적을 워커 토큰(AIVIS_SERVICE_TOKEN) 보기
 ```
+
+> **워커 토큰(2026-12-11)**: 새로 설치한 1호기는 워커 토큰이 있고, API 는 그 토큰을 가진 워커의 결과만
+> 받는다(없으면 같은 네트워크의 누구나 검사 결과를 써 넣을 수 있다). 2호기에는 **같은 값**을 적는다.
+> 값이 다르면 2호기 결과는 401 로 거부되고, 거부된 결과는 다시 보내지 않고 2호기의 `spool/dead` 에
+> 따로 쌓인다 — **2호기를 켜기 전에** 토큰부터 맞춘다. 옛 1호기(토큰 없음)에 2호기가 이미 붙어 돌고
+> 있으면 설치기는 토큰을 만들지 않는다. 만들 때는 `sudo bash scripts/aivis-secrets.sh --service-token`
+> → 2호기 `worker.env` 에 같은 값 → 두 대를 함께 재시작.
 
 API 는 이미 `0.0.0.0:8000` 으로 열려 있어(§4 에서 사무실 PC 가 접속하는 그 포트)
 2호기가 같은 네트워크면 그대로 붙는다.
 
 ### 10-3. 2호기 — 워커만
 
-설치 스크립트는 **독립형(올인원) 전용**이라 2호기는 손으로 워커만 붙인다.
-서비스 유닛(`deploy/aivis-vision-pi.service`)이 `/opt/aivis` 와 사용자 `pi` 를
-가정하므로 그 자리에 받는다.
+설치 스크립트에 `--worker-only` 를 붙인다(2026-12-11). 워커 환경만 만들고, 서비스(`aivis-vision.service`)를
+**이 파이의 저장소 경로·계정에 맞게** 등록하고, 환경파일 틀과 자동 업데이트 타이머까지 놓는다.
 
 ```bash
-# 2호기에서
-sudo apt update && sudo apt install -y git python3-venv python3-picamera2 python3-opencv
-sudo git clone <저장소> /opt/aivis && sudo chown -R pi:pi /opt/aivis
-cd /opt/aivis/services/vision
-python3 -m venv --system-site-packages .venv
-.venv/bin/pip install -r requirements.txt
-sudo mkdir -p /etc/aivis && sudo cp /opt/aivis/deploy/aivis-worker.env.example /etc/aivis/worker.env
-sudo nano /etc/aivis/worker.env
+# 2호기에서 — §1-2 와 같은 방법으로 저장소를 받은 뒤
+cd ~/pipe_vision && bash scripts/aivis-install.sh --worker-only
+sudo nano /etc/aivis/worker.env        # 아래 값을 적는다
+sudo systemctl restart aivis-vision
+bash scripts/aivis.sh doctor           # 서버 연결·토큰까지 확인
 ```
+
+> 종전 절차(유닛 파일을 그대로 복사)는 저장소가 `/opt/aivis`, 계정이 `pi` 일 때만 됐다. 요즘 파이 OS 는
+> 설치 때 계정 이름을 정하고 §1-2 는 `~/pipe_vision` 에 받으므로 그대로 복사하면 서비스가 뜨지 않는다.
+> 또 `pip install -r requirements.txt` 는 쓰지 않는다 — 공용 스키마(aivis_types)가 빠져 워커가 안 뜨고,
+> 시스템 것과 다른 numpy 가 깔려 카메라 라이브러리(picamera2)가 깨질 수 있다. 설치기는 필요한 것만 넣는다.
+> 환경은 이미 있고 서비스만 다시 등록할 때: `sudo bash scripts/aivis-install-service.sh --worker`.
 
 환경파일에서 **반드시** 아래를 맞춘다(나머지는 예시 파일 기본값으로 둔다).
 
@@ -890,28 +1038,26 @@ AIVIS_API_URL=http://<1호기IP>:8000        # 허브 파이 방식. 클라우�
 AIVIS_CAM_ID=PI-CAM2                        # 1호기와 달라야 한다(같으면 한 대로 보인다)
 AIVIS_INSPECTION_STAGE=CRATE_COUNT          # 이 스테이션의 기본 모드
 AIVIS_ITEM_CODE=HP12                        # 1호기와 같은 품목(오더는 공통)
-# 워커는 기준정보·오더를 읽을 때 이 계정으로 로그인한다 → 1호기 관리자 계정과 같게
-AIVIS_SEED_ADMIN_USER=admin
-AIVIS_SEED_ADMIN_PASSWORD=<1호기 admin 비밀번호>
-# 1호기 standalone.env 에 AIVIS_SERVICE_TOKEN 을 적었다면 여기도 같은 값. 안 적었으면 비운다.
-# AIVIS_SERVICE_TOKEN=
+# 1호기의 워커 토큰과 같은 값(1호기에서: sudo bash scripts/aivis-secrets.sh --show).
+# 토큰이 있으면 워커는 이것만으로 결과를 올리고 기준정보·오더를 읽는다 — 관리자 비밀번호를 2호기에 두지 않는다.
+AIVIS_SERVICE_TOKEN=<1호기의 AIVIS_SERVICE_TOKEN>
+# (1호기에 토큰이 없는 옛 설치에서만) 워커가 관리자 계정으로 로그인해 기준정보를 읽는다.
+# AIVIS_SEED_ADMIN_USER=admin
+# AIVIS_SEED_ADMIN_PASSWORD=<1호기 admin 비밀번호>
 # 사진을 1호기로 올린다 — 이게 없으면 2호기 사진이 대시보드에서 안 열린다(10-4).
 AIVIS_STORAGE_BACKEND=api
 # 1호기가 잠깐 꺼졌을 때 결과·사진을 쌓아 둘 곳(재부팅에도 남는 경로).
 AIVIS_SPOOL_DIR=/var/lib/aivis/spool
 ```
 
-서비스 등록:
+적은 뒤 시작하고 로그를 본다:
 
 ```bash
-sudo cp /opt/aivis/deploy/aivis-vision-pi.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now aivis-vision-pi
-journalctl -u aivis-vision-pi -f      # 15초마다 status 가 찍히고 401/connection refused 가 없으면 성공
+sudo systemctl restart aivis-vision
+journalctl -u aivis-vision -f      # 15초마다 status 가 찍히고 401/connection refused 가 없으면 성공
 ```
 
-```bash
-sudo mkdir -p /var/lib/aivis/spool && sudo chown pi:pi /var/lib/aivis/spool
-```
+스풀 폴더(`/var/lib/aivis`)는 서비스가 뜰 때 저절로 만들어진다(`StateDirectory`).
 
 확인: 대시보드 **실시간 현황**에 `PI-CAM2` 카드가 생기고 상태가 `정상`, 사진이
 보여야 한다. 카드가 안 생기면 `AIVIS_API_URL`·토큰(`AIVIS_SERVICE_TOKEN`)을,
@@ -1120,22 +1266,47 @@ AIVIS_TOWER_BUZZ_MS=400
 bash scripts/aivis.sh backup     # 지금 1회 (검사 중에도 안전)
 ```
 
-매일 새벽 자동:
+**매일 02:20 자동 백업** — 부팅 자동시작을 등록하면 타이머가 함께 등록된다(2026-12-11. 종전에는 손으로
+등록해야 해서 등록하지 않은 현장은 백업이 한 번도 돌지 않았다).
 
 ```bash
-sudo cp /opt/aivis/deploy/aivis-backup.service /opt/aivis/deploy/aivis-backup.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now aivis-backup.timer
-systemctl list-timers aivis-backup.timer      # 다음 실행 시각 확인
+systemctl list-timers aivis-backup.timer                          # 다음 실행 시각 확인
+sudo bash scripts/aivis-install-service.sh --backup-only          # 이미 설치한 파이에 백업 타이머만 추가
+journalctl -u aivis-backup.service -n 20                          # 마지막 백업 로그
 ```
 
-- 기본 보관: `/var/lib/aivis/backups`, 최근 14개(`AIVIS_BACKUP_KEEP`).
-  **SD 카드 고장 대비로 USB 메모리/NAS 로 바꾼다**: 서비스 파일의
-  `AIVIS_BACKUP_DIR=/media/usb/aivis-backups`.
+- 기본 보관: `/var/lib/aivis/backups`, 최근 14개. **SD 카드 고장 대비로 USB 메모리/NAS 로 바꾼다** —
+  `/etc/aivis/standalone.env` 에 적는다(서비스 파일은 고치지 않는다 — 다시 등록하면 덮어쓴다):
+  ```bash
+  AIVIS_BACKUP_DIR=/media/usb/aivis-backups     # 서비스 계정이 쓸 수 있는 폴더
+  AIVIS_BACKUP_KEEP=30                          # 최근 N개
+  ```
+  USB 가 빠져 있으면 그 경로가 SD 카드의 빈 폴더가 되어 백업이 카드에 쌓인다 — `aivis.sh doctor` 가
+  '백업이 DB 와 같은 디스크' 라고 알려 준다.
 - 백업은 sqlite 백업 API 로 뜨고, 사본을 다시 열어 무결성 검사(`integrity_check`)가
-  ok 일 때만 남긴다.
-- 복원: `bash scripts/aivis.sh stop` → `gunzip -c <백업>.db.gz > /var/lib/aivis/db/aivis.db`
-  → `bash scripts/aivis.sh start`.
+  ok 일 때만 남긴다. MES DB(`mes.db`)도 함께 뜬다(`mes_….db.gz`).
 - 사진(`/var/lib/aivis/images`)은 백업 대상이 아니다(용량). 보관기한 정리 규칙을 따른다.
+- 같은 시각에 끝없이 붙는 로그 파일을 잘라 두고, 되살리기 때 비켜 둔 옛 DB 는 30일 뒤 지운다.
+
+#### 되살리기 — 정전·SD 카드 오류로 DB 가 깨졌을 때
+
+```bash
+bash scripts/aivis.sh restore             # 백업 목록에서 번호로 고른다
+bash scripts/aivis.sh restore --latest    # 가장 최근 백업으로
+bash scripts/aivis.sh restore /media/usb/aivis-backups/aivis_20261210_022013.db.gz   # 그 파일로
+```
+
+프로그램을 멈추고 → 백업의 무결성을 확인하고 → 지금 DB 를 **지우지 않고** 옆에
+(`aivis.db.before-restore-<시각>`) 비켜 둔 뒤 → 백업을 놓고 → 다시 시작한다. 같은 회차의 MES 백업이
+있으면 함께 되살린다(두 DB 의 시점을 맞춘다. 끄려면 `--no-mes`).
+
+- **백업 뒤에 한 검사 기록은 사라진다**(사진은 남는다). 서버에 아직 못 올리고 스풀에 있던 결과는 다시 올라온다.
+- 백업 파일이 깨졌으면 아무것도 바꾸지 않고 멈춘다 — 다른 날짜 것으로 다시 한다.
+- ⚠️ **종전 안내(`gunzip -c 백업 > aivis.db`)는 쓰지 않는다.** 정전으로 DB 옆에 저널 파일
+  (`aivis.db-journal`)이 남아 있으면 sqlite 가 그것을 새 DB 에 적용해 **방금 되살린 DB 를 망가뜨린다**
+  (2026-12-11 재현: `Rowid out of order`). `restore` 는 저널까지 함께 비켜 둔다.
+- 새 SD 카드에 다시 설치한 경우: 설치(§1-2) → `bash scripts/aivis.sh restore <USB 의 백업 파일>`.
+  관리자 비밀번호는 DB 에 들어 있으므로 **옛 비밀번호**로 로그인된다(모르면 §7-6 `password reset`).
 
 ### 11-4. KPI 목표 기준 — 계획값 / 협약값
 
