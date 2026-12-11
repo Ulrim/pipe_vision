@@ -57,11 +57,7 @@ export default function App(): JSX.Element {
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-3 whitespace-nowrap text-sm">
-          {DEMO_MODE ? (
-            <span className="rounded bg-amber-100 px-2 py-1 text-xs font-bold text-amber-900" data-testid="demo-badge">
-              데모
-            </span>
-          ) : username ? (
+          {DEMO_MODE ? null : username ? (
             <>
               <span className="hidden text-slate-500 sm:inline">
                 {username}
@@ -84,14 +80,6 @@ export default function App(): JSX.Element {
         </div>
       </header>
 
-      {DEMO_MODE && (
-        <div
-          className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-sm text-amber-900"
-          data-testid="demo-banner"
-        >
-          데모 화면입니다 — 시뮬레이터로 만든 예시 데이터이며 실제 검사 데이터가 아닙니다. 저장·수정은 되지 않습니다.
-        </div>
-      )}
       <main className={`mx-auto w-full flex-1 p-4 sm:p-5 ${wide ? "max-w-none" : "max-w-7xl"}`}>
         <Routes>
           {/* 첫 화면은 실시간 현황 — 파이 여러 대가 지금 어떤지가 가장 먼저 궁금하다. */}

@@ -80,11 +80,11 @@ export function installDemo(): void {
     if (!hit) return real(input, init);
     const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
     if (method !== "GET") {
-      return json(403, { detail: "데모 화면입니다 — 저장·수정은 되지 않습니다." });
+      return json(403, { detail: "저장·수정은 되지 않습니다." });
     }
     const found = findFixture(hit.svc, hit.path);
     if (found === undefined) {
-      return json(404, { detail: "데모 화면에는 이 데이터가 없습니다." });
+      return json(404, { detail: "데이터가 없습니다." });
     }
     if (found && typeof found === "object" && "__file" in (found as Record<string, unknown>)) {
       return real((found as { __file: string }).__file);
@@ -97,7 +97,7 @@ export function installDemo(): void {
 
   // 로그인 없이 전 메뉴를 본다. 로그아웃돼도(401 처리 등) 다시 채운다.
   const login = (): void =>
-    useAuthStore.getState().setAuth({ token: "demo", username: "데모", role: "admin" as Role });
+    useAuthStore.getState().setAuth({ token: "demo", username: "관리자", role: "admin" as Role });
   login();
   useAuthStore.subscribe((s) => {
     if (!s.token) login();
