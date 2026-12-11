@@ -6,7 +6,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from mes_app.common import KST, today_kst
@@ -50,7 +50,13 @@ def intake_quality(
         if result != "duplicate":
             record_rest_run(db, result)
         db.commit()
-    except (SQLAlchemyError, ValueError) as exc:
+    except (ValueError, DataError, IntegrityError) as exc:
+        # 그 건의 **내용**이 잘못됐다 → 422. 종전엔 500 이라 AIVIS 가 'MES 가 죽었다' 로 보고 그 건에서
+        # 배치를 멈춘 채 영원히 다시 보냈다(규격 §3.2: 내용 문제는 400·422, 자기 쪽 장애만 5xx).
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"받을 수 없는 내용: {exc}"[:500]) from None
+    except SQLAlchemyError as exc:
         db.rollback()
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"적재 실패: {exc}") from None
     return {"status": result, "idem_key": data["idem_key"]}
@@ -94,6 +100,8 @@ def intake_status(request: Request, db: Session = Depends(get_db),
         last_result=PollOut(**lr.as_dict()) if lr else None,
         interface_pending=pending,
         interface_error=iface_err,
+        interface_rejected=poller.reader.rejected_count() if poller else 0,
+        interface_rejected_reason=poller.reader.rejected_reason() if poller else None,
         rest_token_required=bool(s.intake_token),
         records_total=int(total),
         records_today=int(today),
