@@ -12,30 +12,70 @@
 
 ## 1. 한 줄 결론
 
-**자동 시험은 전부 통과한다. 그러나 사람 없이 돌리는(무인·자동 업데이트 켠) 현장에 그대로 내보내기에는
-막아야 할 결함이 4건 있다**(§3 의 '높음' 3건 + 그와 엮인 '중간' 1건).
+**점검에서 찾은 결함 18건(높음 3 · 중간 6 · 낮음 9)을 같은 날 모두 고쳤고(아래 1-1 — S-04 의 MES 쪽 틈만 1-3 에 남는다), 고친 뒤 자동 시험·자체 점검·장애 주입 시험이 전부 통과한다.
+남은 것은 실물(카메라·조명·MSA·실제 파이)로만 확인되는 항목(§4)과 아래 '남은 것' 이다.**
 
-| 구분 | 결과 |
+| 구분 | 점검 때(기준 커밋 `9bbbf24`) | 고친 뒤 |
+|---|---|---|
+| 자동 시험(파이썬·화면·자체 점검) | 전부 통과 | 전부 통과(시험 수는 §2-1 보다 늘었다 — 1-2) |
+| 검사 중 API 재시작, MES 꺼졌다 켜짐, 중복 전송 | 유실 0 · 중복 0 | 같음 |
+| DB 디스크 가득 | 사람이 명령을 쳐야 DB 로 돌아옴(S-01) | **30초마다 스스로 다시 넣고**, 밀린 건수를 `/health`·`/system/status`·KPI 에 드러낸다 |
+| API 가 죽었을 때 | 아무도 다시 띄우지 않음(S-02) | **런처가 API 만 몇 초 뒤 다시 띄운다** |
+| 기본 설치의 로그인 보안 | 공개된 기본 비밀값(S-04) | 설치 때 무작위 값 생성 + 기본값이면 런처가 바꿈 + 없는·중지된 계정의 토큰 거부 |
+| 자동 업데이트 | 옆길 결함 13건 | 12건 수정(D-01·03~14), D-02 는 원래 결함 아님 |
+| 실물(카메라·조명·MSA·실제 파이) | 확인 못 함 | **여전히 확인 못 함** — §4 |
+
+### 1-1. 결함별 조치 (§3 의 번호. §3 본문은 점검 당시 기록 그대로 둔다)
+
+| 번호 | 조치 | 확인한 시험 |
+|---|---|---|
+| S-01 | API 안에서 30초마다 저장 실패 백업을 다시 넣는다(`AIVIS_LOCAL_QUEUE_RETRY_S`). 밀린 건수는 `/health.store_pending`·`/system/status.inspection.store_pending`·KPI `store_pending_count`(저장·연계율 분모에 포함) | `test_field_faults.py -k full_db_disk` |
+| S-02 | 런처가 API 를 지켜보다 죽으면 API 만 다시 띄운다(빠르게 8번 연속 실패하면 런처가 끝나 systemd 가 전체를 다시 띄움) | `test_field_faults.py -k api_crash` |
+| S-03 | 런처가 백업 폴더를 `$AIVIS_HOME/queue` 로 지정하고, 저장소 안에 쌓여 있던 것은 옮긴다 | `test_api_backup_queue_is_safe_from_updates` |
+| S-04 | `scripts/aivis-secrets.sh` 가 관리자 비밀번호·서명키·서비스 토큰을 무작위로 만들어 600 파일에 둔다. 런처는 공개 기본 서명키면 새로 만든다. API 는 요청마다 계정 실재·활성·권한 일치를 확인 | `services/api/tests/test_account_check.py` |
+| S-05 | `/health` 에 `db_write`·`store_pending`·`degraded`(+이유) 추가. `status` 는 그대로(자동 업데이트의 정상 확인이 흔들리지 않게) | 같은 파일 |
+| D-01 | 빨리감기가 안 되면 이 파이의 상태를 `aivis-local-날짜` 브랜치로 남기고 원격 버전으로 맞춘다 | `-k rewritten_remote_history` |
+| D-03 | 현장 수정본을 보관한 사실을 상태 메시지에 적고, 되돌리면 되살린다 | `-k "reported_in_status or rollback_restores_local"` |
+| D-04 | 받을 것이 없으면 되돌릴 지점을 건드리지 않는다 | `-k second_manual_update` |
+| D-05 | 되돌림 기록을 절대 경로로 | `-k home_is_not_writable` |
+| D-06 | 재시작 실패를 기억했다가 다음 실행 때 재시작부터 | `-k failed_restart` |
+| D-07 | 검사 시각 해석을 ISO 형식 전반으로 | `-k offset_without_fraction` |
+| D-08 | 원격 주소 끝의 `/` 제거 후 판단 | `-k github_url_forms` |
+| D-09 | `autoupdate status` 종료 코드 0 | `bash scripts/aivis.sh autoupdate status; echo $?` |
+| D-10 | 화면 빌드를 건너뛰면 상태 메시지에 "화면은 이전 버전 그대로" | `-k missing_npm` |
+| D-11 | '수동 업데이트 진행 중' 판단을 저장소별 잠금 파일로(`.git/aivis-update.lock`) | `test_manual_update_lock_is_per_repository` |
+| D-12 | 잠금 줄의 오류 출력 버림을 그 줄에만 한정 | `-k reach_the_journal` |
+| D-13 | 공백 든 경로는 서비스 등록 전에 이유와 함께 거부(스크립트 자체는 공백 경로에서 돈다) | 손으로 확인(§5-3) |
+| D-14 | '새 버전 확인' 기본 브랜치 `main` | `services/api/tests/test_update.py` |
+| (추가) | 자동 업데이트가 30분 기다린 뒤 검사 중에도 재시작하던 것 → **재시작하지 않고** 받은 파일을 되돌린 뒤 다음에 다시 시도 | `test_never_restarts_while_inspection_continues` |
+
+고친 결함의 `xfail` 표식은 모두 지웠다 — 지금은 다시 깨지면 CI 가 빨갛게 된다.
+
+### 1-2. 고친 뒤 다시 돌린 결과 (2026-12-11, 같은 개발 PC)
+
+| 대상 | 결과 |
 |---|---|
-| 자동 시험(파이썬·화면·자체 점검) | 전부 통과 — 실패 0 |
-| 검사 중 API 재시작, MES 꺼졌다 켜짐, 중복 전송 | 유실 0 · 중복 0 (실제 프로세스로 확인) |
-| DB 디스크 가득 | 검사결과를 잃지는 않지만 **사람이 명령을 쳐야** DB 로 돌아온다 → 결함 S-01 |
-| API 가 죽었을 때 | **아무도 다시 띄우지 않는다** → 결함 S-02 |
-| 기본 설치의 로그인 보안 | **공개된 기본 비밀값으로 관리자 토큰을 만들 수 있다** → 결함 S-04 |
-| 자동 업데이트 | 기본 흐름(적용·건너뜀·되돌림)은 견고. 옆길에서 결함 13건(중간 5 · 낮음 8) |
-| 실물(카메라·조명·MSA·실제 파이) | **확인 못 함** — §4 |
+| `services/vision` pytest | 723 통과 |
+| `services/api` pytest | 전부 통과(실패 0) |
+| `services/mes` pytest | 56 통과 |
+| `services/data-ops` pytest | 61 통과 |
+| `tests` pytest (`AIVIS_RUN_SELFTEST=1 AIVIS_RUN_FAULTS=1`) | 85 통과 · 실패 0 · xfail 0 (자체 점검 58개 항목 포함) |
+| 화면 시험(vitest) | 작업자 화면 254 · 대시보드 356 통과, tsc·eslint·build 통과 |
+| ruff | 통과 |
 
-**출하 전 최소 조치(코드 수정 전에도 할 수 있는 것)** — `/etc/aivis/standalone.env` 에 아래 네 줄을 넣는다.
+### 1-3. 남은 것 (출하 전에 알고 있어야 할 것)
 
-```bash
-JWT_SECRET=<긴 무작위 문자열>            # S-04: 기본값은 공개 저장소에 적혀 있다
-AIVIS_ADMIN_PASSWORD=<현장용 비밀번호>    # S-04: 기본값 aivis1234
-AIVIS_SERVICE_TOKEN=<긴 무작위 문자열>    # S-04: 없으면 누구나 검사결과를 넣을 수 있다
-AIVIS_LOCAL_QUEUE_DIR=/var/lib/aivis/queue   # S-03: 저장 실패 백업을 저장소 밖에 둔다
-```
-
-S-01·S-02 는 설정으로 피할 수 없다(코드 수정 필요). 고치기 전에 내보낸다면 **자동 업데이트를 끄고**
-(`bash scripts/aivis.sh autoupdate off`) 아래 '운영 중 매일 볼 것'을 사람이 본다.
+- **실물 확인 전부**(§4) — 정확도 95%·파이에서의 300ms·MSA·카메라·트리거·경광등·NAS·2대 구성·정전. 여기 숫자는 합성 영상 기준이라 인수 증빙이 아니다.
+- **실제 파이·systemd 에서의 자동 업데이트** — 타이머·`systemctl restart`·재시작 횟수 확인 경로는 시험용 명령으로만 확인했다. 첫 현장에서
+  `sudo bash scripts/aivis-install-service.sh` → `bash scripts/aivis.sh autoupdate check` → 하루 뒤 `autoupdate status` 로 확인한다.
+- **이미 설치된 파이는 한 번 손봐야 한다**: `sudo bash scripts/aivis-install-service.sh` → `bash scripts/aivis.sh restart` →
+  `bash scripts/aivis.sh password reset`(새 비밀값·백업 타이머·자동 업데이트 타이머가 이때 들어간다. 로그인은 한 번 다시 해야 한다).
+- **MES(:8100)의 토큰 확인**은 서명·만료만 본다(계정 표가 없다) — 서명키가 새면 MES 에는 없는 계정의 토큰이 통한다. 서명키는 이제 설치마다 무작위다.
+- **결과 사진 위 글자는 영어다**("VERDICT: NG", "COUNT MISMATCH"). 한글 글꼴 그리기가 검사 시간(300ms)에 얹혀 이번에 넣지 않았다. 불량 사유는
+  작업자 화면에 한글·수치로 나온다.
+- **저장 실패 백업 중 '그 건만의 문제'로 못 넣는 것**(예: 기준정보에 없는 품목)은 밀린 건수로 계속 보인다 — 숨기지 않으려는 것이고 사람이 봐야 한다.
+- **운영 패키지 취약점 알림**(npm audit: react-router 높음 1, 중간 2)은 올리지 않았다 — 내부망 화면이지만 다음 릴리스에서 올린다.
+- O-1(사진 디스크 가득 때 작업자 화면 경고)·`sys_log` 보관기한·연계 표 정리 기본값(`MES_IF_RETENTION_DAYS=0`=끔)은 결정이 필요하다.
 
 ---
 
@@ -119,7 +159,7 @@ S-01·S-02 는 설정으로 피할 수 없다(코드 수정 필요). 고치기 �
 | F8 | 시각대(KST)에서 검사 시각 | 스택을 `TZ=Asia/Seoul` 로 실행 | **통과** — DB 는 UTC 로 저장, 9시간 어긋남 없음 |
 | F9 | 기본 설치의 로그인 | 기본 `JWT_SECRET` 으로 만든 가짜 관리자 토큰 | **결함 S-04** — 받아들인다 |
 
-### 2-4. 운영 중 매일 볼 것 (S-01·S-02 를 고치기 전까지)
+### 2-4. 운영 중 볼 것 (S-01·S-02 는 고쳤다 — 이제는 확인용)
 
 ```bash
 curl -s http://127.0.0.1:8000/health            # 답이 없으면 API 가 죽은 것 → sudo systemctl restart aivis-standalone
@@ -133,8 +173,8 @@ bash scripts/aivis.sh autoupdate status          # 마지막 자동 업데이트
 ## 3. 발견한 결함
 
 심각도: **높음** = 검사결과가 빠지거나 무인 운영이 멈추거나 보안 사고로 이어진다 · **중간** = 사람이 알아채기 어렵게 틀어진다 ·
-**낮음** = 드문 조건이거나 불편 수준. 모두 **재현만 했고 고치지 않았다**(scripts·services 는 QA 소유가 아니다).
-시험 이름이 있는 것은 `xfail` 로 남겨 두었다 — 고쳐지면 XPASS 로 보이니 그때 표식을 지운다.
+**낮음** = 드문 조건이거나 불편 수준. 아래는 **점검 당시(커밋 `9bbbf24`)의 기록**이다 — 줄 번호·'고칠 방향'도 그때 것이다.
+그 뒤의 조치는 §1-1 에 있고, 고친 결함의 `xfail` 표식은 지웠다.
 
 ### 높음
 

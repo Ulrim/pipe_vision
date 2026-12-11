@@ -186,7 +186,9 @@ DB·사진 = Supabase, 검사 = 현장 파이 워커(`AIVIS_STORAGE_BACKEND=api`
 새 버전을 받는다 — 검사 중이면 건너뛰고, 자동 시험(CI)을 통과한 커밋만, 적용 전 DB 백업, 재시작 뒤 서비스·API·MES 가
 답하지 않으면 이전 버전으로 되돌린다(되돌린 버전은 다시 받지 않는다). 그래서 **main 에 올린 것은 다음 날 새벽 현장에
 나간다** — main 은 항상 배포 가능한 상태로 둔다. 켜기·끄기 `aivis.sh autoupdate on|off`·대시보드 [프로그램 업데이트],
-절차 `docs/OPERATIONS_PI.md` §5-0.
+절차 `docs/OPERATIONS_PI.md` §5-0. **보완(같은 날, 테스터 지적)**: 재시작 직전에 검사가 계속되면 **재시작하지 않고** 받은 파일을 되돌린 뒤
+다음에 다시 시도(종전엔 30분 뒤 강제 재시작), 재시작 실패는 기억했다가 다음 실행 때, 현장 수정본은 보관·되살림, 수동 업데이트와는 저장소 잠금으로 비킨다.
+출하 전 점검 결과·남은 것 `docs/RELEASE_CHECKLIST.md`.
 
 **런타임 토폴로지**: 단일 산업용 PC에 Docker Compose로 `vision`(검사 워커, GPU 가능), `api`(FastAPI), `postgres`, `minio`, `hmi`(정적 서빙), `dashboard`(정적 서빙) 컨테이너를 띄운다. 트리거 이벤트 → `vision` 워커가 동기 처리(<300ms) → 결과를 `api`에 POST → DB/MinIO 저장 → WebSocket으로 HMI 푸시 → 백그라운드 큐로 MES 연계.
 
@@ -225,6 +227,8 @@ DB·사진 = Supabase, 검사 = 현장 파이 워커(`AIVIS_STORAGE_BACKEND=api`
 ### M7. 데이터 저장 모듈 — `services/api/db`
 - 원본/결과 이미지(MinIO 경로) + 길이값 + 불량유형 + 최종 판정 + 검사시각 저장, 메타데이터(LOT/WorkOrder/Item/CamID/Time/교대) 저장.
 - DoD: 저장 성공률 100%, 트랜잭션 무결성, 저장 실패 시 로컬 큐 백업 후 재시도.
+- **백업은 스스로 돌아온다(2026-12-11)**: API 가 30초마다 다시 넣는다(`AIVIS_LOCAL_QUEUE_RETRY_S`). 밀린 건수는 `/health`·`/system/status`·
+  KPI(`store_pending_count` — 저장·연계율 분모에 넣는다. 밀린 게 있는데 100% 라 하지 않는다). 백업 폴더는 저장소 밖(`$AIVIS_HOME/queue`).
 
 ### M8. 이미지 이력관리 모듈 — `services/api/routers/inspection`
 - LOT/검사일자/품목/불량유형 기준 원본·결과 이미지 조회.
@@ -237,6 +241,9 @@ DB·사진 = Supabase, 검사 = 현장 파이 워커(`AIVIS_STORAGE_BACKEND=api`
 ### M10. 작업자 UI 모듈 — `apps/hmi`
 - 실시간 검사 이미지 표시, 길이값·OK/NG 표시, 불량유형·알람 표시, **NG 제품 재확인 + 수동 확인 결과 입력**.
 - DoD: 현장 대형 디스플레이/터치 최적화, 색약 고려 OK/NG 색·아이콘 이중 표기.
+- **미검 입력·새로고침 복원(2026-12-11)**: 양품 건도 눌러 '실제 불량'으로 넣는다(유형 선택 → 한 번 더 확인) — 이게 없으면 검사불량률의 미검을
+  셀 수 없다. 고른 유형은 `manual_defect_codes`(검사기 판정 `defect_codes` 와 따로). 화면을 새로고침해도 카운터·미확인 불량을 서버에서 다시 채운다
+  (오늘 0시 KST 이후 + 현재 LOT + 자기 카메라, 같은 검사는 한 번만).
 
 ### M11. 관리자 대시보드 모듈 — `apps/dashboard`
 - LOT별 검사이력 조회, 검사일자·품목별 검색, **불량유형별 통계 + 월별 추이 시각화**, 이미지 이력 조회.
@@ -268,6 +275,8 @@ DB·사진 = Supabase, 검사 = 현장 파이 워커(`AIVIS_STORAGE_BACKEND=api`
 
 ### M14. 사용자 권한 관리 — `services/api/routers/auth`
 - 계정 등록, **작업자/품질관리자/관리자 권한 구분**, 화면 접근·설정 변경 권한.
+- **기본 비밀값 금지(2026-12-11)**: 설치가 관리자 비밀번호·서명키·서비스 토큰을 무작위로 만든다(`scripts/aivis-secrets.sh`, 저장소가 공개라
+  기본값도 공개다). API 는 요청마다 토큰의 계정이 실제로 있고 활성이며 권한이 같은지 본다.
 
 ### M15. 로그관리 — `services/api/routers/logs`
 - 검사 실행 로그, DB 저장/MES 연계/오류/사용자 조작 로그.
