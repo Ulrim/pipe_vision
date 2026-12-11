@@ -71,6 +71,17 @@ python3 -m venv .venv_qa
 
 리포트는 실행 시 `tests/fat/report/`, `tests/sat/report/` 에 JSON+MD 로 갱신된다.
 
+### 4) 현장 자체 점검 — 실제 프로세스로 한 바퀴 (2026-12-03)
+
+```bash
+python3 scripts/aivis-selftest.py            # 또는: bash scripts/aivis.sh selftest
+AIVIS_RUN_SELFTEST=1 python -m pytest tests/e2e/test_field_selftest.py
+```
+
+독립형 런처가 띄운 실제 프로세스(API · MES · 시뮬레이터 워커)를 HTTP 로 불러 수주→작업지시 선택→검사→
+MES 수신→재확인→자재·공정·설비→작업 완료→출하→KPI 반영을 58개 항목으로 확인한다(약 1분, 포트 18000/18100,
+임시 폴더). CI 의 python 작업이 매번 돌린다. 시뮬레이터 카메라 기준이라 **인수 증빙이 아니다.**
+
 ## 실데이터 사용 (선택, 부록 A.6)
 
 SAT 는 `AIVIS_DATASET_DIR` 가 설정되고 존재하면 합성 대신 **실데이터**를 우선
