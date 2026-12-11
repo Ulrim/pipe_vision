@@ -1,23 +1,28 @@
 # AIVIS 검사 DB 백업(독립형 sqlite) — 1회 실행 서비스. aivis-backup.timer 가 매일 부른다.
 #
-# 설치:
-#   sudo cp /opt/aivis/deploy/aivis-backup.service /opt/aivis/deploy/aivis-backup.timer /etc/systemd/system/
-#   sudo systemctl daemon-reload && sudo systemctl enable --now aivis-backup.timer
+# 설치(경로·사용자 자동 치환 — 부팅 자동시작을 등록하면 함께 등록된다):
+#   sudo bash /opt/aivis/scripts/aivis-install-service.sh                 # 새 설치
+#   sudo bash /opt/aivis/scripts/aivis-install-service.sh --backup-only   # 이미 설치한 파이에 백업만 추가
 # 확인:
 #   systemctl list-timers aivis-backup.timer
 #   journalctl -u aivis-backup.service -n 20
+# 되살리기:  bash scripts/aivis.sh restore        (docs/OPERATIONS_PI.md §11-3)
 #
-# 경로가 다르면 아래 Environment 를 고친다. SD 카드 고장 대비로 AIVIS_BACKUP_DIR 을
-# USB 메모리(/media/...)나 NAS 마운트로 두기를 권한다.
+# 보관 위치·개수는 /etc/aivis/standalone.env 에 적는다(이 파일을 고치지 않는다 — 다시 설치하면 덮어쓴다):
+#   AIVIS_BACKUP_DIR=/media/usb/aivis-backups     # 기본 $AIVIS_HOME/backups. SD 카드 고장 대비로 USB·NAS 권장
+#   AIVIS_BACKUP_KEEP=14                          # 최근 N개
+# 수동 설치 시 User / 경로(/opt/aivis)를 실제 배치에 맞게 고친다.
 [Unit]
 Description=AIVIS 검사 DB 백업 (sqlite 온라인 백업)
 
 [Service]
 Type=oneshot
 User=pi
+# 검사 서비스와 같은 설정(AIVIS_HOME·백업 위치)을 본다. 환경파일 값이 아래 기본값보다 우선한다.
 Environment=AIVIS_HOME=/var/lib/aivis
-Environment=AIVIS_BACKUP_DIR=/var/lib/aivis/backups
-Environment=AIVIS_BACKUP_KEEP=14
+EnvironmentFile=-/etc/aivis/standalone.env
 ExecStart=/bin/bash /opt/aivis/scripts/aivis.sh backup
+# 하루 한 번 겸사겸사: 끝없이 붙는 로그 파일(자동 업데이트 기록 등)을 잘라 둔다. 실패해도 백업 결과와 무관.
+ExecStartPost=-/bin/bash /opt/aivis/scripts/aivis.sh trim-logs
 Nice=10
 IOSchedulingClass=idle

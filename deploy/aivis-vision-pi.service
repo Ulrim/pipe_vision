@@ -1,6 +1,13 @@
 # AIVIS 검사 워커 — Raspberry Pi 4 + Camera Module 3(IMX708) 엣지 유닛
 # ---------------------------------------------------------------------------
-# 설치 (Raspberry Pi OS 64-bit / Bookworm):
+# ★ 권장 설치(경로·사용자 자동 치환, 환경파일 틀·자동 업데이트 타이머까지 한 번에 — 2026-12-11):
+#     bash scripts/aivis-install.sh --worker-only          # 새 파이: 패키지·파이썬 환경부터 전부
+#     sudo bash scripts/aivis-install-service.sh --worker   # 환경은 이미 있고 서비스만 등록할 때
+#   그 뒤 /etc/aivis/worker.env 의 서버 주소·토큰·카메라 이름만 적고 시작한다.
+#   이 파일을 그대로 복사하면 /opt/aivis 와 사용자 pi 를 가정한다 — 저장소를 ~/pipe_vision 에 받았거나
+#   계정 이름이 pi 가 아니면(요즘 파이 OS 는 설치 때 이름을 정한다) 서비스가 뜨지 않는다.
+#
+# 수동 설치 (Raspberry Pi OS 64-bit / Bookworm):
 #   1) 저장소를 /opt/aivis 로 배치      (WorkingDirectory 와 일치시킬 것)
 #   2) 워커 venv 를 --system-site-packages 로 생성(picamera2/cv2 상속):
 #        cd /opt/aivis/services/vision
@@ -60,6 +67,8 @@ SyslogIdentifier=aivis-vision
 NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=false
+# 스풀(서버가 끊겼을 때 결과·사진을 쌓아 두는 곳) 폴더 /var/lib/aivis 를 만들고 이 계정 것으로 둔다.
+StateDirectory=aivis
 
 [Install]
 WantedBy=multi-user.target

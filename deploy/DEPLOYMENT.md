@@ -133,12 +133,19 @@ Render 에서 입력 → 각 서비스 **Manual Deploy**(재시작) — 끝 슬�
 파이는 **워커만** 돌린다(API·DB·화면은 클라우드). 독립형 서비스가 켜져 있으면 끈다.
 
 ```bash
-sudo systemctl disable --now aivis-standalone.service 2>/dev/null || true
-sudo install -D -m600 deploy/aivis-worker.env.example /etc/aivis/worker.env
+# 새 파이: 저장소를 받은 뒤(docs/OPERATIONS_PI.md §1-2) — 워커 환경·서비스·환경파일 틀·자동 업데이트까지
+cd ~/pipe_vision && bash scripts/aivis-install.sh --worker-only
+# 독립형으로 이미 설치해 쓰던 파이를 워커 전용으로 바꿀 때(독립형 서비스는 스스로 끈다. 데이터는 남는다)
+#   sudo bash scripts/aivis-install-service.sh --worker
 sudo nano /etc/aivis/worker.env      # 아래 값만 고친다
-sudo install -m644 deploy/aivis-vision-pi.service /etc/systemd/system/aivis-vision.service
-sudo systemctl daemon-reload && sudo systemctl enable --now aivis-vision.service
+sudo systemctl restart aivis-vision.service
+bash scripts/aivis.sh doctor         # 서버 연결·토큰·타이머를 한 번에 확인
 ```
+
+> 2026-12-11: 종전에는 `deploy/aivis-vision-pi.service` 를 그대로 복사했다. 그 파일은 저장소 `/opt/aivis`,
+> 계정 `pi` 를 가정해 `~/pipe_vision` 에 받은 파이·계정 이름이 다른 파이에서는 서비스가 뜨지 않았다.
+> 등록 스크립트가 경로·계정을 이 파이에 맞게 고쳐 넣고, 예시 값(토큰 `change-me…`)이 남아 있으면 시작하지
+> 않는다(401 로 거부된 결과는 다시 보내지 않고 `spool/dead` 에 따로 쌓이기 때문이다).
 
 `/etc/aivis/worker.env` (모드 A — 클라우드):
 
