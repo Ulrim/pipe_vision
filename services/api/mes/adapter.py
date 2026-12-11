@@ -117,6 +117,14 @@ def restage_after_review(db: Session, row: Inspection, cfg: MesConfig | None = N
         staged.updated_at = datetime.now(timezone.utc)
         # 값이 바뀌었으니 재시도 횟수·보류도 처음부터(2026-12-01) — 거부당하던 행이 고쳐졌을 수 있다.
         reset_retry_state(staged)
+    elif staged is None and cfg.is_table and row.mes_synced:
+        # 연계 행이 보관기한으로 정리된 뒤의 재확인(2026-12-11, mes/retention.py) — 행을 다시 만들어
+        # MES 가 재확인 값을 가져가게 한다(같은 멱등키 → MES 는 갱신). 수신 사본은 지운다:
+        # 이제 연계 행이 '아직 안 받음' 을 말한다.
+        staged = MesQualityIf(**staging_values(row), idem_key=make_idem_key_from_row(row),
+                              consumed=False, updated_at=datetime.now(timezone.utc))
+        db.add(staged)
+        row.mes_consumed_at = None
     if cfg.is_rest and row.mes_synced:
         row.mes_synced = False
 

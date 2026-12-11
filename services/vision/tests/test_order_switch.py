@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -238,3 +238,157 @@ def test_orientation_invalid_falls_back_auto(tmp_path):
     worker._maybe_reload_item(datetime.now(timezone.utc))
     assert worker._orientation() == "auto"
     worker.shutdown()
+
+
+# --- 2026-12-11: 기동 직후·오더 해제·즉시 전환 (MES 연동 상용화 점검) -----------------------
+
+def test_startup_reads_the_active_order_before_the_first_inspection(tmp_path):
+    """워커가 다시 뜨면(업데이트·전원·오류 재시작) 첫 검사부터 걸려 있는 오더로 찍는다.
+
+    종전: 첫 폴링(15초 뒤)까지 env 품목·env LOT 이었다 — 그사이 검사가 작업지시 없는 LOT 으로
+    가고, 오더 품목이 env 품목과 다르면 기준길이까지 틀렸다.
+    """
+    backend = _backend()
+    backend.active = {"item_code": "HP20", "lot": "L-20261211-01", "work_order": "WO-20261211-001"}
+    worker = Worker(_cfg(tmp_path, item_reload_s=15.0), client=_client(backend))
+    assert worker.startup() is True
+    assert worker.item.item_code == "HP20"
+
+    assert worker.run_once() is True
+    posted = backend.posted[-1]
+    assert (posted["item_code"], posted["lot"], posted["work_order"]) == (
+        "HP20", "L-20261211-01", "WO-20261211-001")
+    worker.shutdown()
+
+
+def test_startup_survives_an_unreadable_order_and_retries_soon(tmp_path):
+    """기동 때 오더 품목을 못 읽어도 워커는 뜨고, 15초가 아니라 곧 다시 읽는다."""
+    backend = _backend()
+    backend.active = {"item_code": "HP20", "lot": "L-1", "work_order": "WO-1"}
+    backend.fail_item_codes = {"HP20"}
+    worker = Worker(_cfg(tmp_path, item_reload_s=15.0), client=_client(backend))
+    assert worker.startup() is True
+    assert worker.item.item_code == "HP12" and worker._cur_work_order() is None
+
+    backend.fail_item_codes = set()
+    worker._last_item_reload = datetime.now(timezone.utc) - timedelta(seconds=3)
+    worker._maybe_reload_item(datetime.now(timezone.utc))
+    assert worker.item.item_code == "HP20" and worker._cur_work_order() == "WO-1"
+    worker.shutdown()
+
+
+def test_cleared_order_stops_stamping_the_old_lot_and_work_order(tmp_path):
+    """오더를 해제하면(200 + null) LOT·작업지시를 뗀다. 품목·모드는 그대로.
+
+    종전: '오더 없음' 과 '요청 실패' 를 구분하지 못해 마지막 LOT·작업지시로 끝까지 찍었다 —
+    해제한(끝난) 작업지시의 실적이 계속 늘었다.
+    """
+    backend = _backend()
+    backend.active = {"item_code": "HP20", "lot": "L-1", "work_order": "WO-1",
+                      "inspection_stage": "POST_WASH_SURFACE"}
+    worker = Worker(_cfg(tmp_path, item_reload_s=1.0), client=_client(backend))
+    assert worker.startup() is True
+    worker.run_once()
+    assert backend.posted[-1]["work_order"] == "WO-1"
+
+    backend.active = None
+    _open_reload_window(worker)
+    worker._maybe_reload_item(datetime.now(timezone.utc))
+    worker.run_once()
+    posted = backend.posted[-1]
+    assert posted["lot"] == "LOTTEST" and posted.get("work_order") in (None, "")
+    assert posted["item_code"] == "HP20", "품목은 그대로(검사 중인 제품의 기준을 바꾸지 않는다)"
+    assert posted["inspection_stage"] == "POST_WASH_SURFACE", "모드도 그대로"
+    worker.shutdown()
+
+
+def test_unreachable_api_keeps_the_current_order(tmp_path):
+    """요청 실패(모름)는 해제가 아니다 — 서버가 잠깐 안 보여도 LOT·작업지시를 떼지 않는다."""
+    backend = _backend()
+    backend.active = {"item_code": "HP12", "lot": "L-1", "work_order": "WO-1"}
+    worker = Worker(_cfg(tmp_path, item_reload_s=1.0), client=_client(backend))
+    assert worker.startup() is True
+
+    real = backend.handler
+
+    def flaky(request):
+        if request.url.path == "/master/active":
+            return httpx.Response(503, json={"detail": "db down"})
+        return real(request)
+
+    worker.client._http = httpx.Client(base_url="http://worker-test",
+                                       transport=httpx.MockTransport(flaky))
+    _open_reload_window(worker)
+    worker._maybe_reload_item(datetime.now(timezone.utc))
+    assert (worker._cur_lot(), worker._cur_work_order()) == ("L-1", "WO-1")
+    worker.shutdown()
+
+
+def test_order_rev_in_heartbeat_triggers_an_immediate_reload(tmp_path):
+    """작업지시를 고르면 15초 폴링을 기다리지 않고 다음 사이클에 새 LOT 으로 찍는다."""
+    backend = _backend()
+    backend.active = {"item_code": "HP12", "lot": "L-A", "work_order": "WO-A"}
+    worker = Worker(_cfg(tmp_path, item_reload_s=15.0), client=_client(backend))
+    assert worker.startup() is True
+
+    # 처음 본 표식은 기억만 한다(기동 때 이미 읽었다).
+    worker._handle_commands({"order_rev": "boot-1"})
+    assert worker._order_reload_due is False
+
+    # 작업자가 다른 작업지시를 골랐다 → 서버가 표식을 올렸다.
+    backend.active = {"item_code": "HP12", "lot": "L-B", "work_order": "WO-B"}
+    worker._handle_commands({"order_rev": "boot-2"})
+    assert worker._order_reload_due is True
+
+    # 마지막 확인이 3초 전이어도(15초 주기 안) 바로 다시 읽는다.
+    worker._last_item_reload = datetime.now(timezone.utc) - timedelta(seconds=3)
+    worker._maybe_reload_item(datetime.now(timezone.utc))
+    assert (worker._cur_lot(), worker._cur_work_order()) == ("L-B", "WO-B")
+    assert worker._order_reload_due is False
+
+    # 표식이 그대로면 주기 안에서는 다시 읽지 않는다.
+    n = len(backend.active_cam_ids)
+    worker._handle_commands({"order_rev": "boot-2"})
+    worker._last_item_reload = datetime.now(timezone.utc) - timedelta(seconds=3)
+    worker._maybe_reload_item(datetime.now(timezone.utc))
+    assert len(backend.active_cam_ids) == n
+    worker.shutdown()
+
+
+def test_order_rev_reload_is_rate_limited_while_api_is_unreachable(tmp_path):
+    """서버에 닿지 않는 동안은 매 사이클 두드리지 않는다(최소 간격)."""
+    backend = _backend()
+    worker = Worker(_cfg(tmp_path, item_reload_s=15.0), client=_client(backend))
+    assert worker.startup() is True
+    worker._handle_commands({"order_rev": "a"})
+    worker._handle_commands({"order_rev": "b"})
+    n = len(backend.active_cam_ids)
+    now = datetime.now(timezone.utc)
+    worker._last_item_reload = now - timedelta(seconds=0.5)
+    worker._maybe_reload_item(now)
+    assert len(backend.active_cam_ids) == n, "0.5초 전에 읽었으면 아직 안 읽는다"
+    worker.shutdown()
+
+
+def test_default_lot_follows_the_calendar_not_the_boot_day(tmp_path, monkeypatch):
+    """AIVIS_LOT 도 오더도 없으면 LOT 은 '그날' 날짜다 — 워커가 뜬 날로 굳지 않는다."""
+    from datetime import date
+
+    from vision.worker import config as wcfg
+    from vision.worker import runner as wrunner
+
+    monkeypatch.delenv("AIVIS_LOT", raising=False)
+    cfg = wcfg.WorkerConfig.from_env()
+    assert cfg.lot_auto is True and cfg.lot == wcfg.default_lot()
+    monkeypatch.setenv("AIVIS_LOT", "L-FIXED")
+    assert wcfg.WorkerConfig.from_env().lot_auto is False
+
+    backend = _backend()
+    worker = Worker(_cfg(tmp_path, lot="LOT20261201", lot_auto=True), client=_client(backend))
+    monkeypatch.setattr(wrunner, "default_lot", lambda: wcfg.default_lot(date(2026, 12, 11)))
+    assert worker._cur_lot() == "LOT20261211"
+    # env 로 준 LOT 은 그대로, 오더의 LOT 이 항상 우선.
+    fixed = Worker(_cfg(tmp_path, lot="L-FIXED"), client=_client(backend))
+    assert fixed._cur_lot() == "L-FIXED"
+    worker._active_lot = "L-ORDER"
+    assert worker._cur_lot() == "L-ORDER"

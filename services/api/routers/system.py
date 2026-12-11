@@ -135,6 +135,22 @@ class InspectionStats(BaseModel):
     mes_held: int = 0  # 그중 보류(행 거부가 재시도 상한을 넘음, 2026-12-01) — 사람이 봐야 한다
 
 
+class MesLinkInfo(BaseModel):
+    """MES 연계 요약(2026-12-11) — 화면이 '연동이 끊겼다' 를 로그 없이 보이게. 자세한 값은 GET /mes/status."""
+
+    #: ok | pending | held | stalled | outage | watchdog_down | unconfigured | fake | unknown
+    state: str = "unknown"
+    message: str = ""               # 그 상태를 현장 말로 한 줄(그대로 띄운다)
+    mode: str = ""                  # table | rest | rest_fake | rest_unconfigured
+    pending: int = 0                # 미전송(mes_synced=false)
+    held: int = 0                   # 보류
+    unconsumed: int = 0             # 적재됐는데 MES 가 아직 안 가져간 건수(table)
+    oldest_unconsumed_age_s: Optional[float] = None
+    consecutive_failures: int = 0   # 상대 장애 연속 주기
+    last_error: Optional[str] = None
+    watchdog_running: Optional[bool] = None
+
+
 class ActiveOrderInfo(BaseModel):
     """현재 검사 오더. 미설정 시 상위 필드가 통째로 null."""
 
@@ -159,6 +175,8 @@ class SystemStatus(BaseModel):
     inspection: InspectionStats
     active_order: Optional[ActiveOrderInfo] = None
     recent_errors: list[RecentError]
+    #: MES 연계 요약(2026-12-11). DB 가 죽었으면 state="unknown".
+    mes: MesLinkInfo = MesLinkInfo()
 
 
 # ---- 시스템 지표 수집(표준 라이브러리만, 모든 읽기 try/except) --------------
@@ -440,6 +458,19 @@ def _active_order(db: Session) -> Optional[ActiveOrderInfo]:
     )
 
 
+def _mes_link(db: Session, now: datetime) -> MesLinkInfo:
+    from mes.watchdog import get_linkage_status
+
+    st = get_linkage_status(db, now=now)
+    return MesLinkInfo(
+        state=st.state, message=st.message, mode=st.effective_mode, pending=st.pending,
+        held=st.held, unconsumed=st.unconsumed,
+        oldest_unconsumed_age_s=st.oldest_unconsumed_age_s,
+        consecutive_failures=st.consecutive_failures, last_error=st.last_error,
+        watchdog_running=st.watchdog_running,
+    )
+
+
 def _recent_errors(db: Session, limit: int = 5) -> list[RecentError]:
     """sys_log 최근 오류 5건(최신순). category=error 또는 level=ERROR.
 
@@ -511,6 +542,17 @@ def system_status(
         db_state = "down"
         errors = []
 
+    mes_info = MesLinkInfo(message="DB 에 닿지 않아 연계 상태를 알 수 없습니다.")
+    if db_state == "up":
+        try:
+            mes_info = _mes_link(db, now)
+        except Exception:  # 상태 화면은 어떤 이유로도 죽지 않는다
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            mes_info = MesLinkInfo(message="연계 상태를 읽지 못했습니다.")
+
     return SystemStatus(
         ts=now,
         system=metrics,
@@ -523,6 +565,7 @@ def system_status(
         inspection=inspection,
         active_order=active,
         recent_errors=errors,
+        mes=mes_info,
     )
 
 
@@ -620,6 +663,12 @@ class StationLive(BaseModel):
     #: 지금 LOT(하트비트, 없으면 마지막 결과)과 수집용 여부(TRAIN-… → KPI 제외).
     lot: Optional[str] = None
     training: bool = False
+    #: 이 스테이션에 걸린 작업지시와 그 출처(2026-12-11): "station" = 이 스테이션만의 오더,
+    #: "global" = 전역 오더. 오더가 없으면 둘 다 null. `order_lot` 은 오더의 LOT —
+    #: `lot`(워커가 지금 찍는 LOT)과 다르면 워커가 아직 새 오더를 읽지 못한 것이다.
+    work_order: Optional[str] = None
+    order_lot: Optional[str] = None
+    order_source: Optional[str] = None
     host: Optional[StationHost] = None
     last_hour: StationWindow
     today: StationWindow
@@ -672,6 +721,17 @@ def _windows_by_cam(db: Session, since: datetime) -> dict[str, StationWindow]:
         total, ng = int(total or 0), int(ng or 0)
         out[cam] = StationWindow(total=total, ng=ng, ng_rate_pct=_rate_pct(ng, total))
     return out
+
+
+def _station_order(station: Optional[StationConfig], global_order: Optional[ActiveOrder]) -> dict:
+    """그 스테이션에 걸린 오더(스테이션 오더 > 전역). routers/master._active_out 과 같은 규칙."""
+    if station is not None and station.item_code:
+        return {"work_order": station.work_order, "order_lot": station.lot,
+                "order_source": "station"}
+    if global_order is not None:
+        return {"work_order": global_order.work_order, "order_lot": global_order.lot,
+                "order_source": "global"}
+    return {}
 
 
 def _latest_for(db: Session, cam_id: str, now: datetime) -> Optional[StationLatest]:
@@ -751,14 +811,14 @@ def system_stations(
         cams = _known_cams(db, now)
         hour = _windows_by_cam(db, now - timedelta(hours=1))
         today = _windows_by_cam(db, today_start(now))
-        configs = {
-            c.cam_id: c.inspection_stage
-            for c in db.execute(select(StationConfig)).scalars().all()
-        }
+        station_rows = {c.cam_id: c for c in db.execute(select(StationConfig)).scalars().all()}
+        configs = {cam: c.inspection_stage for cam, c in station_rows.items()}
+        global_order = db.get(ActiveOrder, 1)
         db_ok = True
     except Exception:
         cams = sorted({b.cam_id for b in heartbeat_all_beats()})
         hour, today, configs, db_ok = {}, {}, {}, False
+        station_rows, global_order = {}, None
 
     out: list[StationLive] = []
     for cam in cams:
@@ -792,6 +852,7 @@ def system_stations(
                 waiting=bool(cycle.get("waiting", False)),
                 lot=(cycle.get("lot") or (latest.lot if latest else None)),
                 training=is_training_lot(cycle.get("lot") or (latest.lot if latest else None)),
+                **_station_order(station_rows.get(cam), global_order),
                 host=StationHost(**beat.host) if beat and beat.host else None,
                 last_hour=hour.get(cam, zero),
                 today=today.get(cam, zero),

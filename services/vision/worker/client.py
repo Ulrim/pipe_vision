@@ -219,6 +219,21 @@ class ApiClient:
             return active
         return None
 
+    def get_active_order_state(self, cam_id: Optional[str] = None) -> tuple[Optional[dict], bool]:
+        """현재 검사 오더 단발 조회 — **'오더 없음' 과 '모름' 을 가른다**(2026-12-11).
+
+        반환 (오더, 확인됨). 확인됨=True 는 서버가 200 으로 답했다는 뜻이다:
+          (dict, True)  오더가 걸려 있다
+          (None, True)  오더가 없다(200 + null) — 해제됐다. 워커는 LOT·작업지시를 뗀다
+          (None, False) 요청 실패·인증 불가 — 모른다. 워커는 현행을 유지한다
+        종전 get_active_order 는 뒤의 둘을 같은 None 으로 돌려줘, 오더를 해제해도 워커가 마지막
+        LOT·작업지시로 끝까지 찍었다.
+        """
+        active, code = self._get_active_once(cam_id)
+        if code in (401, 403) and self.login():
+            active, code = self._get_active_once(cam_id)
+        return active, code == 200
+
     def refetch_item(self, item_code: str) -> Optional[ItemMaster]:
         """기준정보 핫리로드용 **단발** 재조회(재시도/슬립 없음).
 

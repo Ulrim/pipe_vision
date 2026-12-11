@@ -81,6 +81,7 @@ def test_response_schema_contract(client, auth):
 
     assert set(body) == {
         "ts", "system", "services", "inspection", "active_order", "recent_errors",
+        "mes",  # 2026-12-11 추가(기존 필드는 그대로) — MES 연계 요약
     }
     assert isinstance(body["ts"], str)
 
@@ -376,3 +377,48 @@ def test_today_starts_at_korean_midnight_not_utc():
     # 한국 10-09 23:30 = UTC 10-09 14:30 → 같은 한국 날짜의 0시
     now2 = datetime(2026, 10, 9, 14, 30, tzinfo=timezone.utc)
     assert system.today_start(now2) == datetime(2026, 10, 8, 15, 0, tzinfo=timezone.utc)
+
+
+# ---- 2026-12-11: MES 연계 요약·스테이션 오더가 상태 화면에 보인다 ---------------------------
+
+def test_system_status_carries_mes_link_summary(client, auth):
+    r = client.get("/system/status", headers=auth("op1"))
+    assert r.status_code == 200, r.text
+    mes = r.json()["mes"]
+    assert set(mes) == {
+        "state", "message", "mode", "pending", "held", "unconsumed",
+        "oldest_unconsumed_age_s", "consecutive_failures", "last_error", "watchdog_running",
+    }
+    assert mes["mode"] == "table" and mes["state"] != "unknown" and mes["message"]
+    # 기존 필드는 그대로다.
+    assert {"mes_pending", "mes_held"} <= set(r.json()["inspection"])
+
+
+def test_stations_show_which_work_order_each_station_runs(client, auth):
+    from db.base import SessionLocal
+    from db.models import ActiveOrder, StationConfig
+
+    db = SessionLocal()
+    try:
+        db.query(StationConfig).delete()
+        db.query(ActiveOrder).delete()
+        db.commit()
+    finally:
+        db.close()
+    r = client.post("/master/items", headers=auth("qa1"), json={
+        "item_code": "HPSYSORD", "item_name": "x", "ref_length_mm": 250.0,
+        "tol_plus_mm": 0.1, "tol_minus_mm": 0.1, "px_to_mm_scale": 0.1})
+    assert r.status_code in (201, 409)
+    url = "/master/active/work-order"
+    client.put(url, headers=auth("op1"),
+               json={"item_code": "HPSYSORD", "lot": "L-G", "work_order": "WO-G"})
+    client.put(url, headers=auth("op1"),
+               json={"item_code": "HPSYSORD", "lot": "L-S", "work_order": "WO-S", "cam_id": "SYS-CAM-B"})
+    client.put("/master/active/stage", headers=auth("op1"), json={
+        "item_code": "HPSYSORD", "inspection_stage": "CUT_LENGTH", "cam_id": "SYS-CAM-A"})
+    st = {s["cam_id"]: s for s in
+          client.get("/system/stations", headers=auth("op1")).json()["stations"]}
+    assert (st["SYS-CAM-A"]["work_order"], st["SYS-CAM-A"]["order_lot"],
+            st["SYS-CAM-A"]["order_source"]) == ("WO-G", "L-G", "global")
+    assert (st["SYS-CAM-B"]["work_order"], st["SYS-CAM-B"]["order_lot"],
+            st["SYS-CAM-B"]["order_source"]) == ("WO-S", "L-S", "station")

@@ -57,7 +57,8 @@ class Evidence:
     total: int = 0            # 연계 대상 검사 건수(수집용·데모 제외)
     staged: int = 0           # 스테이징 행이 있는 건수
     synced: int = 0           # 연계 처리(mes_synced=true, 가짜 전송 제외)
-    consumed: int = 0         # MES 수신 확인(consumed=true)
+    consumed: int = 0         # MES 수신 확인(consumed=true, 또는 정리된 행의 수신 사본)
+    pruned: int = 0           # 그중 연계 행이 보관기한으로 정리된 건(검사 행의 수신 사본으로 셈)
     pending: int = 0          # 미연계(mes_synced=false)
     held: int = 0             # 그중 보류
     fake_sent: int = 0        # 가짜 전송으로 연계 표시된 건(합계 제외)
@@ -154,13 +155,19 @@ def collect(
     )
     rows = db.execute(
         select(Inspection.id, Inspection.lot, Inspection.cam_id, Inspection.mes_synced,
-               MesQualityIf.id, MesQualityIf.consumed, MesQualityIf.held)
+               MesQualityIf.id, MesQualityIf.consumed, MesQualityIf.held,
+               Inspection.mes_consumed_at)
         .outerjoin(MesQualityIf, MesQualityIf.inspection_id == Inspection.id)
         .where(Inspection.inspected_at >= start, Inspection.inspected_at < end)
     ).all()
     seen: set[int] = set()
     for r in rows:
-        insp_id, lot, _cam, synced, staged_id, consumed, held = r
+        insp_id, lot, _cam, synced, staged_id, consumed, held, consumed_copy = r
+        # 연계 행이 보관기한으로 정리된 검사(2026-12-11): 수신 시각 사본이 남아 있다 — 스테이징도
+        # 수신도 '했던' 것으로 센다(정리 전후로 숫자가 달라지지 않는다).
+        pruned = staged_id is None and consumed_copy is not None
+        if pruned:
+            consumed = True
         if insp_id in seen:   # 스테이징 행이 둘 이상이어도 검사 1건은 한 번만
             continue
         seen.add(insp_id)
@@ -171,7 +178,9 @@ def collect(
             ev.demo += 1
             continue
         ev.total += 1
-        if staged_id is not None:
+        if pruned:
+            ev.pruned += 1
+        if staged_id is not None or pruned:
             ev.staged += 1
         if consumed:
             ev.consumed += 1

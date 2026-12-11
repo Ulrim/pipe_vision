@@ -25,7 +25,7 @@ from aivis_types import (
     Verdict,
 )
 
-from core import heartbeat, live, local_queue, remote_storage
+from core import heartbeat, live, local_queue, order_rev, remote_storage
 from core.config import get_settings
 from core.inspection_service import save_inspection
 from core.training import is_training_lot, not_training
@@ -40,6 +40,7 @@ from db.base import SessionLocal, get_db
 from db.models import Inspection
 from db.serialize import inspection_to_schema
 from mes.adapter import restage_after_review
+from mes.config import get_mes_config
 from ws.alarm import tracker
 from ws.hub import hub, make_event
 
@@ -114,10 +115,9 @@ def _save_with_backup(
     created=False 는 자연키 중복(엣지 스풀 재전송 등)으로 기존 행을 반환한 경우.
     네트워크/DB 일시 장애에도 검사결과 유실을 막아 저장 성공률 100% 를 노린다.
     """
-    settings = get_settings()
     db = SessionLocal()
     try:
-        row, created = save_inspection(db, result, mes_mode=settings.mes_mode)
+        row, created = save_inspection(db, result, mes_mode=get_mes_config().mode)
         saved = inspection_to_schema(row)
         # 저장 성공 로그(M15: db 카테고리). 중복(dedup)도 구분해 기록.
         outcome = "ok" if created else "dedup"
@@ -282,7 +282,10 @@ async def broadcast_status(
     # 응답에 화면의 요청을 싣는다(2026-10-20): 라이브 뷰를 보는 화면이 있으면 live, 1장 촬영
     # 요청이 있으면 capture(한 번만). 워커는 이걸 보고 영상을 올리거나 1장 찍는다(core/live.py).
     want_live, want_capture = live.wants(body.cam_id)
-    return {"status": "broadcast", "live": want_live, "capture": want_capture}
+    # order_rev(2026-12-11): 오더·모드가 바뀌면 값이 달라진다 — 워커가 15초 폴링을 기다리지 않고
+    # 바로 GET /master/active 를 다시 읽는다(core/order_rev.py).
+    return {"status": "broadcast", "live": want_live, "capture": want_capture,
+            "order_rev": order_rev.current()}
 
 
 @router.post("/retry-queue")
@@ -290,12 +293,11 @@ def retry_local_queue(
     _user: CurrentUser = Depends(require_role(Role.QUALITY, Role.ADMIN)),
 ):
     """로컬 큐에 백업된 검사결과를 재저장(워치독/수동 트리거)."""
-    settings = get_settings()
 
     def saver(r: InspectionResult) -> None:
         db = SessionLocal()
         try:
-            save_inspection(db, r, mes_mode=settings.mes_mode)
+            save_inspection(db, r, mes_mode=get_mes_config().mode)
         finally:
             db.close()
 

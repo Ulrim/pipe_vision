@@ -46,6 +46,12 @@ class MesStatusOut(BaseModel):
     consecutive_failures: int = 0
     effective_mode: str
     rate_basis: str
+    # ---- 2026-12-11: 화면용 요약(뜻은 mes.watchdog.LinkageStatus) ----
+    state: str = "ok"            # ok|pending|held|stalled|outage|watchdog_down|unconfigured|fake
+    message: str = ""            # 그 상태를 현장 말로 한 줄
+    unconsumed: int = 0          # 적재됐는데 MES 가 아직 안 가져간 건수(table)
+    watchdog_running: Optional[bool] = None       # None = 이 프로세스에서 돌지 않는다
+    watchdog_last_cycle_age_s: Optional[float] = None
 
 
 class RetryHeldOut(BaseModel):

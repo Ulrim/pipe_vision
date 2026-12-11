@@ -145,6 +145,9 @@ def _start_mes_watchdog():
                           kwargs={"stop_event": stop, "sleep_fn": stop.wait},
                           name="mes-watchdog", daemon=True)
     th.start()
+    from mes.watchdog import register_thread
+
+    register_thread(th)  # GET /mes/status 가 워치독이 살아 있는지 본다
     return th, stop
 
 
@@ -169,6 +172,9 @@ async def lifespan(app: FastAPI):
         if wd_stop is not None:
             wd_stop.set()
             wd_thread.join(timeout=5)
+            from mes.watchdog import register_thread
+
+            register_thread(None)
         if task is not None:
             task.cancel()
             try:

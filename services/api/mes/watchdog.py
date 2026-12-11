@@ -33,11 +33,13 @@ from db.base import SessionLocal
 from db.models import Inspection, MesQualityIf, SysLog
 from mes.adapter import OUT_HELD, MesAdapter, build_adapter
 from mes.config import MesConfig, backoff_delay, get_mes_config
+from mes.retention import prune_consumed
 
 #: sys_log 문구 머리말 — 상태 조회와 증빙 출력이 이 머리말과 payload.event 로 장애 구간을 찾는다.
 LOG_OUTAGE = "MES 상대 장애"
 LOG_RECOVERED = "MES 연계 복구"
 LOG_UNCONSUMED = "MES 미수신 경고"
+LOG_CONSUME_RESUMED = "MES 수신 재개"
 
 
 def _utcnow() -> datetime:
@@ -58,6 +60,37 @@ class WatchdogState:
     consecutive_failures: int = 0
     outage_since: Optional[datetime] = None
     last_error: Optional[str] = None
+    # ---- 2026-12-11 ----
+    #: 미수신 경고를 마지막으로 남긴 시각 — 주기마다가 아니라 MES_CONSUME_WARN_REPEAT_S 마다 1건.
+    last_unconsumed_warn_at: Optional[datetime] = None
+    #: 연계 표 보관기한 정리를 마지막으로 끝낸 시각(mes/retention.py).
+    last_prune_at: Optional[datetime] = None
+
+
+#: 이 프로세스 안에서 도는 워치독의 생존 정보(`GET /mes/status` 가 읽는다). 워치독을 별도 프로세스
+#: (`python -m mes.cli`)로 돌리면 여기엔 아무것도 없다 — 그때는 알 수 없음(None)으로 낸다.
+_RUNTIME: dict = {"thread": None, "last_cycle_at": None, "delay_s": None}
+
+
+def register_thread(thread) -> None:
+    """API 가 띄운 워치독 스레드를 알려 둔다(생존 확인용)."""
+    _RUNTIME["thread"] = thread
+
+
+def watchdog_runtime(now: datetime | None = None) -> dict:
+    """{"running": bool|None, "last_cycle_age_s": float|None}. running None = 이 프로세스에 없다."""
+    now = now or _utcnow()
+    th = _RUNTIME["thread"]
+    last = _RUNTIME["last_cycle_at"]
+    age = round(max(0.0, (now - last).total_seconds()), 1) if last else None
+    if th is None:
+        return {"running": None, "last_cycle_age_s": age}
+    alive = bool(th.is_alive())
+    delay = _RUNTIME["delay_s"] or 10.0
+    # 스레드는 살아 있는데 주기가 한참 지나도록 돌지 않으면(잠김 등) 멈춘 것으로 본다.
+    if alive and age is not None and age > max(120.0, delay * 6):
+        alive = False
+    return {"running": alive, "last_cycle_age_s": age}
 
 
 @dataclass(frozen=True)
@@ -71,6 +104,7 @@ class WatchdogResult:
     held: int = 0          # 그중 이번에 보류로 넘어간 행
     outage: bool = False   # 상대 장애로 배치를 멈췄다
     error: Optional[str] = None
+    pruned: int = 0        # 이번에 보관기한으로 정리한 연계 행 수(2026-12-11)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -95,9 +129,65 @@ class LinkageStatus:
     consecutive_failures: int = 0                    # 상대 장애 연속 주기 수(0 = 정상)
     effective_mode: str = ""          # table | rest | rest_fake | rest_unconfigured
     rate_basis: str = "consumed"      # 합격 판정 기준(MES_RATE_BASIS)
+    # ---- 2026-12-11: 화면이 그대로 쓸 수 있는 요약 ----
+    #: 연계 상태 한 단어. ok | pending | held | stalled | outage | watchdog_down | unconfigured | fake
+    state: str = "ok"
+    #: 그 상태를 현장 말로 한 줄(화면이 그대로 띄운다).
+    message: str = ""
+    #: 연계 표에 적재됐는데 MES 가 아직 안 가져간 건수(수집용 LOT 제외). rest 모드는 0.
+    unconsumed: int = 0
+    #: 이 API 프로세스 안의 재전송 워치독이 도는가. None = 여기서 돌지 않는다(별도 프로세스·꺼 둠).
+    watchdog_running: Optional[bool] = None
+    #: 워치독이 마지막으로 한 바퀴 돈 지 몇 초(없으면 None).
+    watchdog_last_cycle_age_s: Optional[float] = None
 
     def as_dict(self) -> dict:
         return asdict(self)
+
+
+def _fmt_age(seconds: float) -> str:
+    s = int(seconds)
+    if s < 120:
+        return f"{s}초"
+    if s < 7200:
+        return f"{s // 60}분"
+    return f"{s // 3600}시간"
+
+
+def summarize_state(
+    cfg: MesConfig, *, pending: int, held: int, unconsumed: int,
+    oldest_unconsumed_age_s: Optional[float], consecutive_failures: int,
+    last_error: Optional[str], watchdog_running: Optional[bool],
+) -> tuple[str, str]:
+    """연계 상태를 한 단어 + 한 줄로. 여러 문제가 겹치면 **먼저 손봐야 할 것** 하나를 고른다."""
+    mode = cfg.effective_mode
+    if mode == "rest_unconfigured":
+        return "unconfigured", (
+            f"MES 주소(MES_REST_URL)가 설정되지 않아 연계가 보류 중입니다(밀린 {pending}건). "
+            "주소를 설정하면 밀린 것이 전부 나갑니다.")
+    if watchdog_running is False:
+        return "watchdog_down", (
+            "재전송 워치독이 멈췄습니다 — 미전송 건이 다시 나가지 않습니다. 프로그램을 다시 시작하세요.")
+    if consecutive_failures > 0:
+        why = f" ({last_error})" if last_error else ""
+        return "outage", (
+            f"MES 가 응답하지 않습니다({consecutive_failures}주기 연속, 밀린 {pending}건){why}. "
+            "MES 가 돌아오면 자동으로 이어 보냅니다.")
+    if (cfg.is_table and cfg.consume_warn_s > 0 and oldest_unconsumed_age_s is not None
+            and oldest_unconsumed_age_s > cfg.consume_warn_s):
+        return "stalled", (
+            f"MES 가 {_fmt_age(oldest_unconsumed_age_s)}째 검사결과를 가져가지 않습니다"
+            f"(밀린 {unconsumed}건). MES 프로그램이 켜져 있는지, 같은 DB 를 보는지 확인하세요.")
+    if held > 0:
+        why = f" 마지막 사유: {last_error}" if last_error else ""
+        return "held", (
+            f"MES 가 계속 거부해 보류된 건이 {held}건 있습니다.{why} 원인을 고친 뒤 다시 보내세요.")
+    if mode == "rest_fake":
+        return "fake", "가짜 전송(시험용)입니다 — 실제 MES 로 가지 않으며 연계율 증빙이 아닙니다."
+    waiting = pending + (unconsumed if cfg.is_table else 0)
+    if waiting > 0:
+        return "pending", f"연계 중입니다(밀린 {waiting}건)."
+    return "ok", "정상 — 밀린 건이 없습니다."
 
 
 def _latest_outage(db: Session) -> tuple[int, Optional[str]]:
@@ -144,6 +234,22 @@ def get_linkage_status(
         .where(prod)
     )
     consumed = db.execute(joined.where(MesQualityIf.consumed.is_(True))).scalar_one()
+    # 연계 행이 보관기한으로 정리된 검사는 수신 시각 사본으로 센다(2026-12-11, mes/retention.py).
+    # 사본이 하나도 없으면(정리를 켠 적이 없다) 세지 않는다 — 평소엔 값싼 조회 하나로 끝난다.
+    if db.execute(
+        select(Inspection.id).where(Inspection.mes_consumed_at.is_not(None)).limit(1)
+    ).first() is not None:
+        consumed += db.execute(
+            select(func.count()).select_from(Inspection).where(
+                prod, Inspection.mes_consumed_at.is_not(None),
+                ~select(MesQualityIf.id)
+                .where(MesQualityIf.inspection_id == Inspection.id).exists(),
+            )
+        ).scalar_one()
+    unconsumed = int(db.execute(
+        select(func.count()).select_from(MesQualityIf)
+        .where(MesQualityIf.consumed.is_not(True), not_training(MesQualityIf.lot))
+    ).scalar_one()) if cfg.is_table else 0
     held = db.execute(
         joined.where(MesQualityIf.held.is_(True), Inspection.mes_synced.is_(False))
     ).scalar_one()
@@ -164,6 +270,12 @@ def get_linkage_status(
             .order_by(MesQualityIf.last_attempt_at.desc())
             .limit(1)
         ).scalar()
+    runtime = watchdog_runtime(now)
+    state, message = summarize_state(
+        cfg, pending=int(pending), held=int(held), unconsumed=unconsumed,
+        oldest_unconsumed_age_s=unconsumed_age, consecutive_failures=consecutive,
+        last_error=last_error, watchdog_running=runtime["running"],
+    )
     return LinkageStatus(
         total=total,
         synced=synced,
@@ -179,6 +291,11 @@ def get_linkage_status(
         consecutive_failures=consecutive,
         effective_mode=cfg.effective_mode,
         rate_basis=cfg.rate_basis,
+        state=state,
+        message=message,
+        unconsumed=unconsumed,
+        watchdog_running=runtime["running"],
+        watchdog_last_cycle_age_s=runtime["last_cycle_age_s"],
     )
 
 
@@ -322,7 +439,13 @@ def run_watchdog_once(
 
     if cfg.is_table and cfg.consume_warn_s > 0:
         age = _oldest_unconsumed_age_s(db, now)
-        if age is not None and age > cfg.consume_warn_s:
+        stalled = age is not None and age > cfg.consume_warn_s
+        last_warn = state.last_unconsumed_warn_at
+        # 주기마다가 아니라 처음 넘었을 때 1건, 그 뒤로는 MES_CONSUME_WARN_REPEAT_S 마다 1건
+        # (2026-12-11 — 종전엔 MES 가 꺼져 있는 동안 10초마다 쌓여 하루 8,640건이었다).
+        if stalled and (last_warn is None
+                        or (now - last_warn).total_seconds() >= max(0.0, cfg.consume_warn_repeat_s)):
+            state.last_unconsumed_warn_at = now
             write_log(
                 db,
                 category=LogCategory.MES,
@@ -330,6 +453,32 @@ def run_watchdog_once(
                 message=(f"{LOG_UNCONSUMED}: 스테이징한 지 {age:.0f}초가 지나도 MES 가 가져가지 않은 "
                          "건이 있다 — MES 폴러가 도는지 확인"),
                 payload={"event": "unconsumed", "oldest_unconsumed_age_s": age},
+            )
+        elif not stalled and last_warn is not None:
+            state.last_unconsumed_warn_at = None
+            write_log(
+                db,
+                category=LogCategory.MES,
+                message=f"{LOG_CONSUME_RESUMED}: MES 가 다시 가져가고 있다",
+                payload={"event": "consume_resumed", "oldest_unconsumed_age_s": age},
+            )
+
+    # 연계 표 보관기한 정리(기본 끔). 한 번에 다 못 지웠으면 다음 주기에 이어서 지운다.
+    pruned = 0
+    if cfg.if_retention_days > 0 and (
+            state.last_prune_at is None
+            or (now - state.last_prune_at).total_seconds() >= cfg.if_retention_interval_s):
+        pruned = prune_consumed(db, cfg=cfg, now=now)
+        if pruned < cfg.if_retention_batch:
+            state.last_prune_at = now
+        if pruned:
+            write_log(
+                db,
+                category=LogCategory.MES,
+                message=(f"연계 표 정리: MES 가 가져간 지 {cfg.if_retention_days:g}일이 지난 "
+                         f"{pruned}행을 지웠다(수신 사실은 검사 행에 남는다)"),
+                payload={"event": "pruned", "rows": pruned,
+                         "retention_days": cfg.if_retention_days},
             )
 
     if rows and outage_error is None:
@@ -344,7 +493,8 @@ def run_watchdog_once(
                      "rejected": rejected, "held": held, "mode": cfg.mode},
         )
     return WatchdogResult(scanned=scanned, synced=synced, failed=failed, rejected=rejected,
-                          held=held, outage=outage_error is not None, error=outage_error)
+                          held=held, outage=outage_error is not None, error=outage_error,
+                          pruned=pruned)
 
 
 def next_delay_s(cfg: MesConfig, state: WatchdogState) -> float:
@@ -401,9 +551,12 @@ def run_watchdog_forever(
         finally:
             db.close()
 
+        delay = next_delay_s(cfg, state)
+        _RUNTIME["last_cycle_at"] = _utcnow()
+        _RUNTIME["delay_s"] = delay
         cycles += 1
         if max_cycles is not None and cycles >= max_cycles:
             break
         if stop_event is not None and stop_event.is_set():
             break
-        sleep_fn(next_delay_s(cfg, state))
+        sleep_fn(delay)

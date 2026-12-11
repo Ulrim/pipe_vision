@@ -124,6 +124,51 @@ def reconcile_sqlite_schema() -> list[str]:
     return added
 
 
+#: 이 행 수를 넘는 표에는 기동 중에 색인을 만들지 않는다(sqlite). 색인을 만드는 동안 DB 가 잠겨
+#: API 가 헬스체크 시간 안에 뜨지 못하면 런처가 기동 실패로 본다 — 큰 표는 검사가 없는 시간에
+#: `python -m mes.cli ensure-indexes` 로 만든다.
+SQLITE_INDEX_AUTO_MAX_ROWS = 200_000
+
+
+def ensure_sqlite_indexes(*, max_rows: int | None = SQLITE_INDEX_AUTO_MAX_ROWS) -> dict[str, list[str]]:
+    """기존 sqlite 표에 **빠진 색인을 만든다.** {"created": [...], "skipped": [...]}.
+
+    `create_all()` 은 없는 표만 만들고, 이미 있는 표에 색인을 더하지 않는다. 모델에 색인을 더한 뒤
+    예전 DB 로 기동하면 색인이 없는 채로 돈다(동작은 하지만 행이 늘수록 느려진다).
+    max_rows 를 넘는 표는 건너뛰고 경고한다(None 이면 크기와 무관하게 만든다 — CLI 용).
+    """
+    from sqlalchemy import inspect as sa_inspect, text
+
+    out: dict[str, list[str]] = {"created": [], "skipped": []}
+    insp = sa_inspect(engine)
+    existing_tables = set(insp.get_table_names())
+    for table in Base.metadata.sorted_tables:
+        if table.name not in existing_tables:
+            continue
+        have = {ix["name"] for ix in insp.get_indexes(table.name)}
+        missing = [ix for ix in table.indexes if ix.name and ix.name not in have]
+        if not missing:
+            continue
+        if max_rows is not None:
+            with engine.connect() as conn:
+                # 행 수 = 가장 큰 rowid 근사(전체를 세지 않는다).
+                n = conn.execute(text(f"SELECT max(rowid) FROM {table.name}")).scalar() or 0
+            if n > max_rows:
+                out["skipped"] += [ix.name for ix in missing]
+                log.warning(
+                    "표 %s(약 %d행)에 색인 %s 이 없습니다. 표가 커서 기동 중에는 만들지 않습니다 — "
+                    "검사가 없는 시간에 `python -m mes.cli ensure-indexes` 를 실행하세요.",
+                    table.name, n, ", ".join(ix.name for ix in missing),
+                )
+                continue
+        for ix in missing:
+            ix.create(bind=engine, checkfirst=True)
+            out["created"].append(ix.name)
+    if out["created"]:
+        log.warning("기존 sqlite 스키마에 빠진 색인을 만들었습니다: %s", ", ".join(out["created"]))
+    return out
+
+
 def init_db() -> None:
     """sqlite/개발 환경에서 테이블 생성. 운영(postgres)은 Alembic 마이그레이션 사용."""
     from db import models  # noqa: F401  (모델 등록)
@@ -141,3 +186,4 @@ def init_db() -> None:
         # create_all 다음에 돌려야 한다 — 새 테이블은 이미 완전하고,
         # 기존 테이블만 손본다.
         reconcile_sqlite_schema()
+        ensure_sqlite_indexes()

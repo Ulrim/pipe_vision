@@ -61,6 +61,11 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def default_lot(today: date | None = None) -> str:
+    """오더도 AIVIS_LOT 도 없을 때의 LOT — `LOT` + 그날 날짜(파이 현지 날짜)."""
+    return f"LOT{(today or date.today()).strftime('%Y%m%d')}"
+
+
 @dataclass
 class WorkerConfig:
     """워커 런타임 설정 스냅샷(환경변수 1회 로드)."""
@@ -75,6 +80,10 @@ class WorkerConfig:
     #: 데이터 정의서가 이미지·라벨·판정 레코드 전부에 필수로 요구하는 값이다.
     inspection_stage: str = "CUT_LENGTH"
     lot: str = ""
+    #: LOT 을 env(AIVIS_LOT)로 주지 않아 날짜로 만들었나. 그러면 검사할 때마다 **그날 날짜**로
+    #: 만든다(2026-12-11) — 종전엔 워커가 뜬 날의 날짜로 굳어, 며칠 켜 둔 파이가 작업지시 없는
+    #: 검사를 전부 첫날 LOT 하나에 쌓았다.
+    lot_auto: bool = False
     shift: str | None = None
     operator: str | None = None
     interval_ms: int = 1500
@@ -137,7 +146,8 @@ class WorkerConfig:
 
     @classmethod
     def from_env(cls) -> "WorkerConfig":
-        lot = _env("AIVIS_LOT") or f"LOT{date.today().strftime('%Y%m%d')}"
+        env_lot = _env("AIVIS_LOT")
+        lot = env_lot or default_lot()
         storage_backend = (
             _env("AIVIS_STORAGE_BACKEND", "local") or "local"
         ).lower()
@@ -150,6 +160,7 @@ class WorkerConfig:
             cam_id=_env("AIVIS_CAM_ID", "CAM1") or "CAM1",
             inspection_stage=_inspection_stage(),
             lot=lot,
+            lot_auto=not env_lot,
             shift=_env("AIVIS_SHIFT"),
             operator=_env("AIVIS_OPERATOR"),
             interval_ms=_env_int("AIVIS_WORKER_INTERVAL_MS", 1500),
