@@ -92,6 +92,8 @@ class ProductionOut(BaseModel):
     crate_mismatch: int
     first_at: Optional[datetime]
     last_at: Optional[datetime]
+    #: 작업지시를 끝낸 뒤에 찍힌 검사 행 수(2026-12-11) — 0 이 아니고 늘면 검사기에서 안 뗐다.
+    after_close_rows: int = 0
 
 
 class WorkOrderOut(_Out):
@@ -116,6 +118,9 @@ class WorkOrderOut(_Out):
     inspected_rows: int = 0
     progress_pct: Optional[float] = None
     last_at: Optional[datetime] = None
+    #: 끝낸(완료·취소) 뒤에 찍힌 검사 행 수(2026-12-11). 0 이 아니고 `last_at` 이 계속 새로워지면
+    #: 검사기가 아직 이 작업지시에 걸려 있다 — AIVIS `DELETE /master/active/work-order` 로 뗀다.
+    after_close_rows: int = 0
 
 
 class WorkOrderDetail(BaseModel):
@@ -270,6 +275,8 @@ class PollOut(BaseModel):
     duplicate: int
     marked: int
     error: Optional[str]
+    #: 이번에 받지 못한 행 수(내용이 잘못된 행 — 그 행만 건너뛰고 나머지는 받는다, 2026-12-11).
+    rejected: int = 0
 
 
 class IntakeStatus(BaseModel):
@@ -282,6 +289,9 @@ class IntakeStatus(BaseModel):
         None, description="AIVIS 인터페이스 테이블에서 아직 안 가져간 건수"
     )
     interface_error: Optional[str] = None
+    #: 내용이 잘못돼 건너뛰고 있는 인터페이스 행 수와 그 사유(2026-12-11). 0 이 정상.
+    interface_rejected: int = 0
+    interface_rejected_reason: Optional[str] = None
     rest_token_required: bool
     records_total: int
     records_today: int

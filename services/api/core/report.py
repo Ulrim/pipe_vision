@@ -531,39 +531,112 @@ def _daily_trend_chart(
 # ---- PDF ------------------------------------------------------------------
 
 
-def _register_korean_font() -> Optional[str]:
-    """가용한 한글 폰트(TTF)를 reportlab 에 등록. 성공 시 폰트명, 실패 시 None.
+#: PDF 에 **넣을(임베드)** 한글 글꼴 후보(TrueType 윤곽선만 — reportlab 은 CFF 기반 OTF/TTC 를 못 넣는다.
+#: 그래서 Noto Sans CJK(.ttc, CFF)는 여기 없다). 라즈베리파이 OS·우분투의 패키지 경로다:
+#: fonts-nanum, fonts-unfonts-core, fonts-baekmuk, fonts-droid-fallback. 글꼴 파일은 저장소에 넣지 않는다.
+KOREAN_TTF_CANDIDATES: tuple[str, ...] = (
+    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+    "/usr/share/fonts/truetype/nanum/NanumBarunGothic.ttf",
+    "/usr/share/fonts/truetype/nanum/NanumMyeongjo.ttf",
+    "/usr/share/fonts/truetype/unfonts-core/UnDotum.ttf",
+    "/usr/share/fonts/truetype/unfonts-core/UnBatang.ttf",
+    "/usr/share/fonts/truetype/baekmuk/dotum.ttf",
+    "/usr/share/fonts/truetype/baekmuk/batang.ttf",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    "/Library/Fonts/NanumGothic.ttf",
+    "C:/Windows/Fonts/malgun.ttf",
+)
+#: 이 글자들이 다 있어야 한글 글꼴로 친다(리포트 제목·항목 이름에 나오는 글자).
+_HANGUL_PROBE = "가검률품질연계월"
+_EMBED_FONT_NAME = "AIVIS-KR"
+_CID_FONT_NAME = "HYSMyeongJo-Medium"
+#: 한 번 정한 글꼴(프로세스 동안). ("embedded"|"cid"|"none", 글꼴 이름, 파일 경로)
+_FONT_CHOICE: Optional[tuple[str, Optional[str], Optional[str]]] = None
 
-    CID 폰트(HYSMyeongJo-Medium) 우선 시도 후 시스템 TTF 탐색.
-    """
+
+def _fontconfig_korean_files() -> list[str]:
+    """fontconfig 가 아는 한글 글꼴 파일(.ttf/.ttc). 없거나 fc-list 가 없으면 빈 목록."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("fc-list"):
+        return []
+    try:
+        out = subprocess.run(["fc-list", ":lang=ko", "file"], capture_output=True, text=True,
+                             timeout=10).stdout
+    except Exception:  # noqa: BLE001
+        return []
+    files = sorted({line.split(":")[0].strip() for line in out.splitlines() if line.strip()})
+    return [f for f in files if f.lower().endswith((".ttf", ".ttc"))]
+
+
+def _try_embed_font(path: str) -> bool:
+    """그 파일을 PDF 에 넣을 수 있는 한글 글꼴로 등록해 본다."""
     from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     from reportlab.pdfbase.ttfonts import TTFont
 
-    # 1) reportlab 내장 CID 한글 폰트(추가 파일 불필요).
+    if not path or not os.path.exists(path):
+        return False
     try:
-        pdfmetrics.registerFont(UnicodeCIDFont("HYSMyeongJo-Medium"))
-        return "HYSMyeongJo-Medium"
-    except Exception:
-        pass
+        font = TTFont(_EMBED_FONT_NAME, path, subfontIndex=0) if path.lower().endswith(".ttc") \
+            else TTFont(_EMBED_FONT_NAME, path)
+        glyphs = font.face.charToGlyph
+        if not all(ord(ch) in glyphs for ch in _HANGUL_PROBE):
+            return False
+        pdfmetrics.registerFont(font)
+        return True
+    except Exception:  # noqa: BLE001 - CFF 윤곽선·깨진 파일 등 → 다음 후보
+        return False
 
-    # 2) 시스템 TTF 폴백.
-    candidates = [
-        "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",  # 한글 X, 등록만
-    ]
-    for path in candidates:
-        if os.path.exists(path) and path.endswith((".ttf",)):
-            try:
-                pdfmetrics.registerFont(TTFont("AIVIS-KR", path))
-                # NanumGothic 만 한글 지원. DejaVu 는 라틴 폴백 유도.
-                if "Nanum" in path or "Noto" in path:
-                    return "AIVIS-KR"
-            except Exception:
-                continue
-    return None
+
+def korean_font_info() -> dict:
+    """리포트 PDF 가 쓰는 한글 글꼴(진단용). kind: embedded(파일을 PDF 에 넣음) | cid(안 넣음) | none."""
+    kind, name, path = _choose_korean_font()
+    return {"kind": kind, "name": name, "path": path}
+
+
+def _choose_korean_font() -> tuple[str, Optional[str], Optional[str]]:
+    global _FONT_CHOICE
+    if _FONT_CHOICE is not None:
+        return _FONT_CHOICE
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    # 1) 시스템 한글 글꼴을 PDF 에 **넣는다**(2026-12-11). 종전엔 reportlab 내장 CID 글꼴
+    #    (HYSMyeongJo-Medium)을 먼저 썼다 — 글꼴이 PDF 에 들어가지 않아, 한글 글꼴 팩이 없는 뷰어
+    #    (브라우저 내장 뷰어·poppler·일부 휴대폰)에서는 한글이 **비어 보였다**.
+    #    AIVIS_PDF_FONT=<ttf 경로> 로 직접 지정할 수 있다.
+    explicit = (os.getenv("AIVIS_PDF_FONT") or "").strip()
+    seen: set[str] = set()
+    for path in [explicit, *KOREAN_TTF_CANDIDATES, *_fontconfig_korean_files()]:
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        if _try_embed_font(path):
+            _FONT_CHOICE = ("embedded", _EMBED_FONT_NAME, path)
+            return _FONT_CHOICE
+    # 2) 넣을 글꼴이 없으면 종전 방식(CID, 추가 파일 불필요) — 뷰어에 한글 글꼴이 있어야 보인다.
+    try:
+        pdfmetrics.registerFont(UnicodeCIDFont(_CID_FONT_NAME))
+        _FONT_CHOICE = ("cid", _CID_FONT_NAME, None)
+    except Exception:  # noqa: BLE001
+        _FONT_CHOICE = ("none", None, None)
+    if _FONT_CHOICE[0] != "embedded":
+        import logging
+
+        logging.getLogger("aivis.api.report").warning(
+            "리포트 PDF 에 넣을 한글 글꼴(TTF)을 찾지 못했다 — %s. 일부 뷰어에서 한글이 비어 보일 수 있다. "
+            "글꼴을 설치하거나(예: fonts-nanum) AIVIS_PDF_FONT 로 경로를 지정하라.",
+            "CID 글꼴(임베드 안 됨)로 만든다" if _FONT_CHOICE[0] == "cid" else "영문 표기로 만든다")
+    return _FONT_CHOICE
+
+
+def _register_korean_font() -> Optional[str]:
+    """가용한 한글 폰트를 reportlab 에 등록. 성공 시 폰트명, 실패 시 None.
+
+    시스템 한글 TTF(PDF 에 임베드) 우선, 없으면 CID 폰트(HYSMyeongJo-Medium, 임베드 안 됨).
+    """
+    return _choose_korean_font()[1]
 
 
 def _fmt_opt(v, digits: int = 3) -> str:

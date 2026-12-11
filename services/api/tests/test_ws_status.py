@@ -58,7 +58,10 @@ def test_status_heartbeat_broadcast(client, auth):
     with client.websocket_connect(f"/ws/live?token={token}") as ws:
         r = client.post("/inspection/status", json=_status())
         assert r.status_code == 202, r.text
-        assert r.json() == {"status": "broadcast", "live": False, "capture": False}
+        body = r.json()
+        # order_rev(2026-12-11 추가): 오더·모드 개정 표식 — 값은 바뀔 수 있어 있는지만 본다.
+        assert isinstance(body.pop("order_rev"), str)
+        assert body == {"status": "broadcast", "live": False, "capture": False}
 
         msg = ws.receive_json()
         assert msg["event"] == "status"

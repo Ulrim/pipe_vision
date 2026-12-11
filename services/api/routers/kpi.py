@@ -19,11 +19,12 @@ from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from aivis_types import KpiManual, KpiSummary, Role
 
+from core import local_queue
 from core import report as report_gen
 from core.security import CurrentUser, require_min_role
 from db.base import get_db
@@ -59,6 +60,41 @@ def _current_period() -> str:
     """당월 'YYYY-MM' (UTC)."""
     now = datetime.now(timezone.utc)
     return f"{now.year:04d}-{now.month:02d}"
+
+
+#: 수신 건수를 셀 때 한 번에 읽는 검사 id 구간 폭.
+_CONSUMED_ID_WINDOW = 50_000
+
+
+def count_consumed(db: Session, rows: list[Inspection]) -> int:
+    """rows 중 **MES 가 받은 것**(수신 확인)의 수.
+
+    받은 것 = 연계 행이 있고 consumed=true, 또는 연계 행이 보관기한으로 정리됐고 검사 행에 수신 시각
+    사본(mes_consumed_at)이 남아 있다. 연계 행이 있으면 그것이 우선이다 — 재확인으로 되돌린 행
+    (consumed=false)은 사본이 있어도 '아직 안 받음' 이다.
+
+    2026-12-11: 종전엔 id 500개씩 `inspection_id IN (…)` 을 던졌는데 색인이 없어 묶음마다 연계 표
+    전체를 훑었다(한 달 30만 건 = 600번 → 27초). id 구간으로 한 번씩 읽는다(색인 ix_mesif_inspection).
+    """
+    if not rows:
+        return 0
+    wanted = {r.id for r in rows}
+    lo, hi = min(wanted), max(wanted)
+    staged: dict[int, bool] = {}
+    start = lo
+    while start <= hi:
+        end = start + _CONSUMED_ID_WINDOW
+        for iid, consumed in db.execute(
+            select(MesQualityIf.inspection_id, MesQualityIf.consumed).where(
+                MesQualityIf.inspection_id >= start, MesQualityIf.inspection_id < end)
+        ).all():
+            if iid in wanted:
+                # 검사 1건은 한 번만 센다(연계 행은 검사당 하나다 — ensure_staged).
+                staged[iid] = bool(consumed) or staged.get(iid, False)
+        start = end
+    n = sum(1 for v in staged.values() if v)
+    n += sum(1 for r in rows if r.id not in staged and r.mes_consumed_at is not None)
+    return n
 
 
 def _compute_summary(period: str, db: Session) -> tuple[KpiSummary, list[Inspection]]:
@@ -122,26 +158,27 @@ def _compute_summary(period: str, db: Session) -> tuple[KpiSummary, list[Inspect
     #  - 연계 건수 = mes_synced True
     stored_count = len(all_rows)
     mes_synced_count = sum(1 for r in all_rows if r.mes_synced)
-    storage_mes_rate_pct = _rate(mes_synced_count, stored_count, 100.0)
+    # 전체 검사 건수 = DB 에 적재된 행 + **DB 에 넣지 못해 파일로 보관 중인 건**(결함 S-01, 2026-12-11).
+    # 종전엔 분모가 '저장된 행' 뿐이라, 저장에 실패한 검사는 분모에서도 빠져 저장·연계율이 100% 로
+    # 나왔다. 검사는 했는데 아직 저장되지 않은 건은 '전체 검사 건수' 에 들어가야 한다(§1.2 지표 4).
+    # 자동 재처리로 DB 에 들어가면 0 으로 돌아간다. 수집용 LOT 은 다른 지표와 같이 뺀다.
+    try:
+        store_pending_count = local_queue.count_in_period(start, end, skip_lot=is_training_lot)
+    except Exception:  # noqa: BLE001 - 큐 폴더를 못 읽어도 KPI 는 낸다(0 으로 두지 않고 알 수 없음)
+        store_pending_count = None
+    all_count = stored_count + int(store_pending_count or 0)
+    storage_mes_rate_pct = _rate(mes_synced_count, all_count, 100.0)
     # 무엇으로 '연계' 를 셌는지 같이 낸다(점검: "연계율 100% 는 자기 테이블 적재율").
     #  table: mes_synced = 스테이징 적재. MES 가 실제로 가져갔는지는 consumed 로만 안다.
     #  rest : mes_synced = 실제 MES 응답. rest_fake 면 가짜 — 판정에서 뺀다.
     _mes_cfg = get_mes_config()
     mes_mode = _mes_cfg.effective_mode
-    ids = [r.id for r in all_rows]
-    mes_consumed_count = 0
-    for i in range(0, len(ids), 500):  # sqlite 변수 상한 회피
-        chunk = ids[i:i + 500]
-        mes_consumed_count += db.execute(
-            select(func.count(MesQualityIf.id)).where(
-                MesQualityIf.inspection_id.in_(chunk), MesQualityIf.consumed.is_(True)
-            )
-        ).scalar() or 0
+    mes_consumed_count = count_consumed(db, all_rows)
 
     # 수신 기준 연계율(2026-12-01): 스테이징 적재만으로는 MES 가 받았는지 모른다 — MES 폴러가
     # 죽어도 위 값은 100% 다. 합격 판정 기준은 MES_RATE_BASIS(기본 consumed):
     #  table → 수신(consumed) 기준, rest → 실제 응답(mes_synced) 기준, rest_fake → 판정 제외.
-    mes_consumed_rate_pct = _rate(mes_consumed_count, stored_count, 100.0)
+    mes_consumed_rate_pct = _rate(mes_consumed_count, all_count, 100.0)
     mes_rate_basis = "consumed" if (_mes_cfg.is_table and _mes_cfg.rate_basis == "consumed") else "synced"
 
     proc_times = [r.proc_time_ms for r in rows if r.proc_time_ms is not None]
@@ -203,6 +240,7 @@ def _compute_summary(period: str, db: Session) -> tuple[KpiSummary, list[Inspect
         mes_rate_basis=mes_rate_basis,
         claim_count_ytd=claim_count_ytd,
         excluded_training_count=excluded_training_count,
+        store_pending_count=store_pending_count,
     )
     return summary, rows
 

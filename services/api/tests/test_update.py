@@ -205,3 +205,34 @@ def test_auto_update_shows_last_run(client, auth, tmp_path, monkeypatch):
     monkeypatch.setenv("AIVIS_AUTO_UPDATE", "off")
     auto = client.get("/system/update", headers=auth("admin1")).json()["auto"]
     assert auto["enabled"] is False and auto["locked_off"] is True
+
+
+# ---- '새 버전 확인' 이 보는 브랜치 (결함 D-14, 2026-12-11) ----------------------------
+
+def _fetched_branch(monkeypatch, branch=None):
+    from core import updater
+
+    calls: list[tuple] = []
+
+    def fake_git(*args, timeout=20.0):
+        calls.append(args)
+        return (1, "offline") if args[0] == "fetch" else (0, "")
+
+    monkeypatch.setattr(updater, "git_available", lambda: True)
+    monkeypatch.setattr(updater, "_git", fake_git)
+    updater.check_remote(branch)
+    return calls[0]
+
+
+def test_check_remote_looks_at_main_by_default(monkeypatch):
+    """종전 기본값은 개발 브랜치였다 — 현장 업데이트 스크립트(기본 main)와 다른 곳을 봤다."""
+    monkeypatch.delenv("AIVIS_BRANCH", raising=False)
+    assert _fetched_branch(monkeypatch) == ("fetch", "origin", "main")
+    monkeypatch.setenv("AIVIS_BRANCH", "  ")
+    assert _fetched_branch(monkeypatch) == ("fetch", "origin", "main")
+
+
+def test_check_remote_follows_aivis_branch_and_explicit_argument(monkeypatch):
+    monkeypatch.setenv("AIVIS_BRANCH", "release/site")
+    assert _fetched_branch(monkeypatch) == ("fetch", "origin", "release/site")
+    assert _fetched_branch(monkeypatch, "hotfix") == ("fetch", "origin", "hotfix")

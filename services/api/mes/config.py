@@ -70,6 +70,15 @@ class MesConfig:
     #: 연계율 판정 기준(MES_RATE_BASIS, 2026-12-01). consumed = MES 수신 확인(기본),
     #: synced = 종전(table 은 스테이징 적재). rest 모드는 어느 쪽이든 실제 응답(mes_synced)으로 판정한다.
     rate_basis: str = "consumed"
+    #: 연계 표 보관기한(일, MES_IF_RETENTION_DAYS, 2026-12-11). MES 가 가져간 지 이 기간이 지난 행을
+    #: 지운다(수신 사실은 inspection.mes_consumed_at 에 남긴다). 0 이하 = 정리 안 함(기본).
+    if_retention_days: float = 0.0
+    #: 정리 주기(초)와 한 번에 지우는 행 수 — 한꺼번에 지워 DB 를 오래 잠그지 않는다.
+    if_retention_interval_s: float = 3600.0
+    if_retention_batch: int = 5000
+    #: 미수신 경고(LOG_UNCONSUMED)를 다시 남기는 간격(초, MES_CONSUME_WARN_REPEAT_S, 2026-12-11).
+    #: 종전엔 MES 가 꺼져 있는 동안 워치독 주기(10초)마다 1건씩 쌓였다(하루 8,640건).
+    consume_warn_repeat_s: float = 3600.0
 
     @property
     def is_rest(self) -> bool:
@@ -137,6 +146,10 @@ def get_mes_config() -> MesConfig:
         held_retry_interval_s=_float("MES_HELD_RETRY_INTERVAL_S", 600.0),
         consume_warn_s=_float("MES_CONSUME_WARN_S", 300.0),
         rate_basis=_rate_basis(os.getenv("MES_RATE_BASIS")),
+        if_retention_days=_float("MES_IF_RETENTION_DAYS", 0.0),
+        if_retention_interval_s=_float("MES_IF_RETENTION_INTERVAL_S", 3600.0),
+        if_retention_batch=_int("MES_IF_RETENTION_BATCH", 5000),
+        consume_warn_repeat_s=_float("MES_CONSUME_WARN_REPEAT_S", 3600.0),
     )
 
 

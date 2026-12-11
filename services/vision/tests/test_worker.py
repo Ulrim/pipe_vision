@@ -487,7 +487,9 @@ def test_worker_single_acq_failure_sends_status(tmp_path):
     st = backend.statuses[0]
     assert st["expected"] == 1
     assert st["detected"] == 0
-    assert st["error"] == "grab timeout"
+    # 2026-12-11: error 는 한국어 요약, 원문은 error_detail 에 싣는다.
+    assert st["error_detail"] == "grab timeout"
+    assert "카메라가 응답하지 않습니다" in st["error"]
     assert st["mismatch"] is True
     worker.shutdown()
 

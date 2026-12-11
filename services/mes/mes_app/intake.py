@@ -25,7 +25,7 @@ from typing import Any, Iterable, Optional
 
 from sqlalchemy import MetaData, Table, and_, false, func, or_, select, update
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from mes_app.models import IntakeRun, Process, QualityRecord, WoOperation, WorkOrder
@@ -45,6 +45,13 @@ _FIELDS = (
 )
 #: 수신 기록 보관 개수(오래된 것부터 지운다).
 _KEEP_RUNS = 500
+#: 내용이 잘못돼 받지 못한 인터페이스 행을 다시 읽어 보기까지의 간격(초). 그동안은 건너뛴다.
+REJECT_RETRY_S = 600.0
+#: 밀린 것이 많을 때 주기를 기다리지 않고 이어서 가져오는 최대 횟수(한 번의 기동에서).
+DRAIN_MAX_BATCHES = 200
+
+#: 그 행의 **내용** 때문에 난 오류(다시 읽어도 같다). 잠김·연결 끊김 같은 일시 오류와 가른다.
+CONTENT_ERRORS = (ValueError, DataError, IntegrityError)
 
 
 def _utcnow() -> datetime:
@@ -191,10 +198,12 @@ class PollResult:
     marked: int = 0
     error: Optional[str] = None
     errors: list[str] = field(default_factory=list)
+    #: 내용이 잘못돼 이번에 받지 못한 행 수(그 행만 건너뛴다, 2026-12-11).
+    rejected: int = 0
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in
-                ("scanned", "stored", "updated", "duplicate", "marked", "error")}
+                ("scanned", "stored", "updated", "duplicate", "marked", "error", "rejected")}
 
 
 class InterfaceReader:
@@ -203,6 +212,9 @@ class InterfaceReader:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
         self._table: Optional[Table] = None
+        #: 내용이 잘못돼 건너뛰는 행: id → (그때의 updated_at, 다시 읽어 볼 시각, 사유).
+        #: AIVIS 가 그 행을 고치면(updated_at 변경) 바로 다시 읽는다.
+        self._rejected: dict[int, tuple[Any, datetime, str]] = {}
 
     def table(self) -> Table:
         if self._table is None:
@@ -211,6 +223,16 @@ class InterfaceReader:
 
     def reset(self) -> None:
         self._table = None
+
+    def rejected_count(self) -> int:
+        return len(self._rejected)
+
+    def rejected_reason(self) -> Optional[str]:
+        """가장 최근에 건너뛴 행의 사유(화면용)."""
+        if not self._rejected:
+            return None
+        rid = max(self._rejected)
+        return f"id={rid}: {self._rejected[rid][2]}"
 
     def pending_count(self) -> int:
         t = self.table()
@@ -227,11 +249,23 @@ class InterfaceReader:
             res.error = f"인터페이스 테이블을 열 수 없다: {exc.__class__.__name__}: {exc}"
             return res
         cols = t.c
+        now = _utcnow()
+        # 건너뛰는 행 중 다시 읽어 볼 때가 된 것은 풀어 준다.
+        for rid in [k for k, v in self._rejected.items() if v[1] <= now]:
+            del self._rejected[rid]
         try:
+            q = select(t).where(cols.consumed == false())
+            if self._rejected:
+                q = q.where(cols.id.not_in(list(self._rejected)))
             with self.engine.connect() as conn:
-                rows = [dict(r) for r in conn.execute(
-                    select(t).where(cols.consumed == false()).order_by(cols.id).limit(batch)
-                ).mappings()]
+                rows = [dict(r) for r in conn.execute(q.order_by(cols.id).limit(batch)).mappings()]
+                if self._rejected and "updated_at" in cols:
+                    # AIVIS 가 고친 행은 바로 다시 읽는다(다음 회차).
+                    for rid, upd in conn.execute(
+                        select(cols.id, cols.updated_at).where(cols.id.in_(list(self._rejected)))
+                    ).all():
+                        if upd != self._rejected[rid][0]:
+                            del self._rejected[rid]
         except SQLAlchemyError as exc:
             self.reset()  # 스키마가 바뀌었을 수 있다 — 다음 회차에 다시 반영
             res.error = f"인터페이스 조회 실패: {exc.__class__.__name__}: {exc}"
@@ -240,14 +274,25 @@ class InterfaceReader:
         if not rows:
             return res
 
-        # 1) MES 적재 — 한 트랜잭션
+        # 1) MES 적재 — 한 트랜잭션(Postgres). sqlite 는 upsert_record 의 세이브포인트가 행마다
+        #    확정된다 — 중간에 실패해도 같은 멱등키로 다시 읽혀 'duplicate' 로 끝나므로 결과는 같다.
+        first_pass: dict[Any, str] = {}
         try:
             for r in rows:
                 status = upsert_record(db, r, source="table")
+                first_pass[r.get("id")] = status
                 setattr(res, status, getattr(res, status) + 1)
             autostart_work_orders(db, rows)
             db.commit()
-        except (SQLAlchemyError, ValueError) as exc:
+        except CONTENT_ERRORS as exc:
+            # 어느 한 행의 내용이 잘못됐다. 종전엔 배치 전체를 되돌리고 같은 500건을 영원히 다시
+            # 읽었다 — 잘못된 행 하나가 그 뒤의 모든 검사결과를 막았다(선두 막힘, 2026-12-11).
+            # 한 행씩 다시 넣어 잘못된 행만 건너뛴다(그 행은 consumed=false 로 남는다 — 지우지 않는다).
+            db.rollback()
+            rows = self._store_one_by_one(db, rows, res, first_error=exc, first_pass=first_pass)
+            if not rows:
+                return res
+        except SQLAlchemyError as exc:
             db.rollback()
             res.error = f"MES 적재 실패(인터페이스는 그대로 둔다): {exc}"
             return res
@@ -277,6 +322,52 @@ class InterfaceReader:
             # MES 에는 이미 들어갔다. 다음 회차에 같은 키로 다시 읽혀 'duplicate' 로 끝난다.
             res.error = f"consumed 표시 실패(다음 회차에 재시도): {exc}"
         return res
+
+    def _store_one_by_one(self, db: Session, rows: list[dict], res: PollResult,
+                          *, first_error: Exception,
+                          first_pass: Optional[dict[Any, str]] = None) -> list[dict]:
+        """배치를 한 행씩 다시 넣는다. 받은 행 목록을 돌려준다(받지 못한 행은 건너뛰기 목록에).
+
+        first_pass: 되돌리기 전에 각 행이 낸 결과. sqlite(pysqlite)는 세이브포인트를 풀 때 바깥
+        트랜잭션 없이 확정해 버려, 되돌린 뒤에도 앞의 행이 남아 있을 수 있다 — 그러면 여기서는
+        'duplicate' 로 보인다. 건수는 처음 결과(stored·updated)로 센다.
+        """
+        res.stored = res.updated = res.duplicate = 0
+        stored_rows: list[dict] = []
+        retry_at = _utcnow().timestamp() + REJECT_RETRY_S
+        for r in rows:
+            try:
+                status = upsert_record(db, r, source="table")
+                autostart_work_orders(db, [r])
+                db.commit()
+            except CONTENT_ERRORS as exc:
+                db.rollback()
+                res.rejected += 1
+                why = _reason(exc)
+                res.errors.append(f"id={r.get('id')}: {why}")
+                self._rejected[r["id"]] = (
+                    r.get("updated_at"), datetime.fromtimestamp(retry_at, timezone.utc), why)
+                continue
+            except SQLAlchemyError as exc:
+                # 일시 오류(잠김·연결) — 여기서 멈춘다. 지금까지 받은 것만 표시하고 나머지는 다음 회차.
+                db.rollback()
+                res.error = f"MES 적재 실패(인터페이스는 그대로 둔다): {exc}"
+                break
+            if status == "duplicate" and first_pass:
+                status = first_pass.get(r.get("id"), status)
+            setattr(res, status, getattr(res, status) + 1)
+            stored_rows.append(r)
+        if res.rejected and res.error is None:
+            res.error = (f"받지 못한 행 {res.rejected}건(내용 오류 — 그 행만 건너뛰고 "
+                         f"{int(REJECT_RETRY_S // 60)}분 뒤 다시 읽는다): {res.errors[0]}")
+        if res.rejected:
+            log.error("MES 수신: 내용이 잘못된 인터페이스 행 %d건을 건너뛴다(첫 오류: %s) — %s",
+                      res.rejected, _reason(first_error), "; ".join(res.errors[:5]))
+        return stored_rows
+
+
+def _reason(exc: Exception) -> str:
+    return f"{exc.__class__.__name__}: {exc}"[:300]
 
 
 class Poller:
@@ -310,10 +401,25 @@ class Poller:
                 log.warning("MES 수신: %s", res.error)
             return res
 
+    def drain(self, max_batches: int = DRAIN_MAX_BATCHES) -> int:
+        """밀린 것이 없어질 때까지 이어서 가져온다. 돈 횟수를 돌려준다.
+
+        MES 가 몇 시간 꺼졌다 켜지면 수만 건이 밀려 있다. 종전엔 한 번에 `batch`(500)건을 가져오고
+        주기(10초)를 기다렸다 — 10만 건이면 30분 넘게 걸렸다. 배치가 꽉 차서 왔으면(더 있다는 뜻)
+        기다리지 않고 바로 다음 배치를 읽는다(2026-12-11). 오류가 나면 멈추고 주기를 기다린다.
+        """
+        n = 0
+        while n < max_batches and not self._stop.is_set():
+            res = self.run_once()
+            n += 1
+            if res.error or res.scanned < self.batch:
+                break
+        return n
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                self.run_once()
+                self.drain()
             except Exception as exc:  # noqa: BLE001 - 스레드는 죽으면 안 된다
                 log.exception("MES 폴링 예외: %s", exc)
             self._stop.wait(self.interval_s)

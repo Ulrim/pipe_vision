@@ -75,7 +75,7 @@ class ActiveOrder(Base):
 
 
 class StationConfig(Base):
-    """스테이션(카메라)별 설정 — 현재는 검사 모드 하나 (station_config).
+    """스테이션(카메라)별 설정 — 검사 모드, (선택) 그 스테이션만의 오더 (station_config).
 
     2026-10-08: 파이+카메라가 **2대 이상** 설치된다. 오더(품목/LOT)는 두 스테이션이
     같은 것을 보지만 **모드는 스테이션마다 다르다**(컨베이어=길이, 크레이트=개수).
@@ -91,6 +91,15 @@ class StationConfig(Base):
     inspection_stage: Mapped[str | None] = mapped_column(Text)
     updated_by: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # ---- 스테이션별 오더(2026-12-11, 0015) — 비어 있으면(item_code NULL) 전역 오더를 따른다 ----
+    # 2대 구성에서 절단 라인(길이)은 다음 LOT 으로 넘어갔는데 크레이트(개수) 스테이션은 아직 앞 LOT 을
+    # 세고 있다. 오더가 전역 하나뿐이면 앞 LOT 의 크레이트가 새 작업지시 실적으로 들어간다.
+    # `PUT /master/active/work-order` 에 cam_id 를 주면 그 스테이션만 바뀐다(모드와 같은 방식).
+    item_code: Mapped[str | None] = mapped_column(Text)
+    lot: Mapped[str | None] = mapped_column(Text)
+    work_order: Mapped[str | None] = mapped_column(Text)
+    order_updated_by: Mapped[str | None] = mapped_column(Text)
+    order_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class Inspection(Base):
@@ -147,10 +156,17 @@ class Inspection(Base):
     review_flag: Mapped[bool] = mapped_column(Boolean, default=False)
     manual_verdict: Mapped[str | None] = mapped_column(Text)
     mes_synced: Mapped[bool] = mapped_column(Boolean, default=False)
+    #: MES 수신 확인 시각의 **사본**(2026-12-11, 0015). 평소엔 NULL — 수신 여부는 연계 행
+    #: (mes_quality_if.consumed)이 말한다. 수신이 끝난 연계 행을 보관기한(MES_IF_RETENTION_DAYS)으로
+    #: 정리할 때 그 행의 consumed_at 을 여기 옮겨 적는다 → 정리 뒤에도 KPI·증빙의 '수신 확인' 이 남는다.
+    mes_consumed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     __table_args__ = (
         Index("ix_insp_lot", "lot"),
         Index("ix_insp_time", "inspected_at"),
+        # 워치독이 10초마다 '미전송(mes_synced=false) 중 오래된 것' 을 찾는다(2026-12-11, 0015).
+        # 색인이 없어 미전송이 0건이어도 매번 표 전체를 훑었다.
+        Index("ix_insp_mes_pending", "mes_synced", "inspected_at"),
         Index("ix_insp_item_verdict", "item_code", "final_verdict"),
         # 단계별 정확도·불량률 집계가 기본 조회 축이 된다(품목 × 단계).
         Index("ix_insp_stage", "inspection_stage", "final_verdict"),
@@ -303,4 +319,7 @@ class MesQualityIf(Base):
 
     __table_args__ = (
         Index("ix_mesif_consumed", "consumed"),
+        # 재확인 되돌림·워치독·연계 상태가 모두 inspection_id 로 연계 행을 찾는다(2026-12-11, 0015).
+        # 색인이 없어 매번 표 전체를 훑었다 — 30만 행에서 1건 22ms(색인 뒤 0.15ms), 행 수에 비례.
+        Index("ix_mesif_inspection", "inspection_id"),
     )

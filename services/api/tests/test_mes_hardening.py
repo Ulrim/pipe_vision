@@ -173,6 +173,8 @@ def test_mes_status_schema_and_roles(client, auth):
         "total", "synced", "pending", "rate", "mode", "consumed", "consumed_rate", "held",
         "oldest_pending_age_s", "oldest_unconsumed_age_s", "last_error",
         "consecutive_failures", "effective_mode", "rate_basis",
+        # 2026-12-11 추가(기존 필드는 그대로): 화면용 요약·미수신 건수·워치독 생존
+        "state", "message", "unconsumed", "watchdog_running", "watchdog_last_cycle_age_s",
     }
     assert st["mode"] == "table" and st["total"] == st["synced"] + st["pending"]
     assert st["held"] == 0 and st["consecutive_failures"] == 0

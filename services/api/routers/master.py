@@ -25,6 +25,8 @@ from aivis_types import (
     Role,
 )
 
+from core import order_rev
+from core.config import get_settings
 from core.logging import write_log
 from core.security import CurrentUser, require_min_role, require_operator_or_service
 from db.base import get_db
@@ -103,6 +105,11 @@ class ActiveOrderOut(ActiveOrderIn):
     stage_source: Optional[str] = None  # "station" | "order" | None
     #: LOT 이 수집용(TRAIN-…)인가 — KPI·통계·MES 에서 빠진다(2026-10-11).
     training: bool = False
+    #: 이 품목·LOT·작업지시가 어디서 왔나(2026-12-11): "station" = 그 스테이션만의 오더,
+    #: "global" = 전역 오더. `?cam_id=` 없이 조회하면 항상 "global".
+    order_source: Optional[str] = None
+    #: 연속 NG 알람 임계값(AIVIS_CONSEC_NG_THRESHOLD, 2026-12-11) — 화면이 숫자를 박아 두지 않게.
+    consecutive_ng_threshold: Optional[int] = None
 
 
 class StationOut(BaseModel):
@@ -110,28 +117,55 @@ class StationOut(BaseModel):
     inspection_stage: Optional[str] = None
     updated_by: Optional[str] = None
     updated_at: Optional[datetime] = None
+    #: 그 스테이션만의 오더(2026-12-11). 셋 다 null 이면 전역 오더를 따른다.
+    item_code: Optional[str] = None
+    lot: Optional[str] = None
+    work_order: Optional[str] = None
+    order_updated_by: Optional[str] = None
+    order_updated_at: Optional[datetime] = None
 
 
-def _active_out(row: ActiveOrder, station: Optional[StationConfig] = None) -> ActiveOrderOut:
-    stage = row.inspection_stage
+def station_has_order(station: Optional[StationConfig]) -> bool:
+    """그 스테이션만의 오더가 있나(없으면 전역 오더를 따른다)."""
+    return station is not None and bool(station.item_code)
+
+
+def _active_out(row: Optional[ActiveOrder],
+                station: Optional[StationConfig] = None) -> Optional[ActiveOrderOut]:
+    """그 스테이션에 적용되는 오더. 품목·LOT·작업지시: 스테이션 오더 > 전역 오더.
+    모드: station_config > active_order. 전역도 스테이션 오더도 없으면 None."""
+    stage = row.inspection_stage if row is not None else None
     source = "order" if stage else None
     if station is not None and station.inspection_stage:
         stage, source = station.inspection_stage, "station"
+    if station_has_order(station):
+        item, lot, wo = station.item_code, station.lot, station.work_order
+        by, at, order_source = station.order_updated_by, station.order_updated_at, "station"
+    elif row is not None:
+        item, lot, wo = row.item_code, row.lot, row.work_order
+        by, at, order_source = row.updated_by, row.updated_at, "global"
+    else:
+        return None
     return ActiveOrderOut(
-        item_code=row.item_code,
-        lot=row.lot,
-        work_order=row.work_order,
+        item_code=item,
+        lot=lot,
+        work_order=wo,
         inspection_stage=stage,
         stage_source=source,
-        updated_by=row.updated_by,
-        updated_at=row.updated_at,
-        training=is_training_lot(row.lot),
+        updated_by=by,
+        updated_at=at,
+        training=is_training_lot(lot),
+        order_source=order_source,
+        consecutive_ng_threshold=get_settings().consec_ng_threshold,
     )
 
 
 def _station_out(row: StationConfig) -> StationOut:
     return StationOut(cam_id=row.cam_id, inspection_stage=row.inspection_stage,
-                      updated_by=row.updated_by, updated_at=row.updated_at)
+                      updated_by=row.updated_by, updated_at=row.updated_at,
+                      item_code=row.item_code, lot=row.lot, work_order=row.work_order,
+                      order_updated_by=row.order_updated_by,
+                      order_updated_at=row.order_updated_at)
 
 
 @active_router.get("/active", response_model=Optional[ActiveOrderOut])
@@ -147,11 +181,9 @@ def get_active_order(
     미설정이면 워커는 기존 env(AIVIS_ITEM_CODE/AIVIS_LOT) 동작을 유지한다.
     """
     row = db.get(ActiveOrder, 1)
-    if not row:
-        # 오더가 없으면 스테이션 모드만 있어도 null — 품목 없는 오더 응답은 만들지
-        # 않는다. 모드만 필요한 쪽은 /master/stations/{cam_id} 를 본다.
-        return None
     station = db.get(StationConfig, cam_id) if cam_id else None
+    # 전역 오더도 그 스테이션만의 오더도 없으면 null — 스테이션 모드만 있어도 품목 없는 오더
+    # 응답은 만들지 않는다. 모드만 필요한 쪽은 /master/stations/{cam_id} 를 본다.
     return _active_out(row, station)
 
 
@@ -189,7 +221,14 @@ def clear_station(
     row = db.get(StationConfig, cam_id)
     if row:
         before = row.inspection_stage
-        db.delete(row)
+        if station_has_order(row):
+            # 그 스테이션만의 오더가 걸려 있으면 모드만 비운다 — 행을 지우면 오더까지 사라져
+            # 그 스테이션이 말없이 전역 오더(다른 LOT)로 넘어간다(2026-12-11).
+            row.inspection_stage = None
+            row.updated_by = user.username
+            row.updated_at = datetime.now(timezone.utc)
+        else:
+            db.delete(row)
         write_log(
             db,
             category=LogCategory.USER,
@@ -199,6 +238,40 @@ def clear_station(
             commit=False,
         )
         db.commit()
+        order_rev.bump()
+
+
+@active_router.delete("/stations/{cam_id}/order", response_model=Optional[ActiveOrderOut])
+def clear_station_order(
+    cam_id: str,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_min_role(_ORDER_SELECT_MIN_ROLE)),
+):
+    """그 스테이션만의 오더를 없앤다 → 다시 **전역 오더를 따른다**(2026-12-11, 작업자 권한).
+
+    작업지시를 끝냈을 때 쓰는 `DELETE /master/active/work-order` 와 다르다 — 그쪽은 LOT·작업지시만
+    비우고 스테이션 오더는 남긴다(전역의 다른 LOT 으로 말없이 넘어가지 않게). 모드는 그대로.
+    없는 스테이션이어도 200(멱등). 응답은 이제 그 스테이션에 적용되는 오더(없으면 null).
+    """
+    station = db.get(StationConfig, cam_id)
+    if station_has_order(station):
+        before = {"item_code": station.item_code, "lot": station.lot,
+                  "work_order": station.work_order}
+        station.item_code = station.lot = station.work_order = None
+        station.order_updated_by = user.username
+        station.order_updated_at = datetime.now(timezone.utc)
+        write_log(
+            db,
+            category=LogCategory.USER,
+            message=(f"master.active.work-order follow-global [station={cam_id}] "
+                     f"{before['work_order']} lot={before['lot']} by={user.username}"),
+            payload={"scope": f"station={cam_id}", "cam_id": cam_id, "before": before,
+                     "after": None},
+            commit=False,
+        )
+        db.commit()
+        order_rev.bump()
+    return _active_out(db.get(ActiveOrder, 1), db.get(StationConfig, cam_id))
 
 
 @active_router.put("/active", response_model=ActiveOrderOut)
@@ -239,6 +312,7 @@ def put_active_order(
     )
     db.commit()
     db.refresh(row)
+    order_rev.bump()
     return _active_out(row)
 
 
@@ -248,6 +322,9 @@ class WorkOrderSelectIn(BaseModel):
     item_code: str = Field(..., min_length=1)
     lot: str = Field(..., min_length=1)
     work_order: str = Field(..., min_length=1)
+    #: 주면 **그 스테이션만** 바꾼다(2026-12-11). 비우면 전역(스테이션 오더가 없는 모든 스테이션).
+    #: 2대 이상이고 라인마다 다른 LOT 을 볼 수 있으면(절단=다음 LOT, 크레이트=앞 LOT) 줘야 한다.
+    cam_id: Optional[str] = None
 
 
 @active_router.put("/active/work-order", response_model=ActiveOrderOut)
@@ -269,62 +346,130 @@ def select_work_order(
     item = body.item_code.strip()
     if not db.get(ItemMaster, item):
         raise HTTPException(status_code=404, detail="품목 없음(검사 기준정보에 먼저 등록)")
+    now = datetime.now(timezone.utc)
+    cam = (body.cam_id or "").strip()
     row = db.get(ActiveOrder, 1)
+    if cam:
+        # 그 스테이션만. 전역 오더와 다른 스테이션은 건드리지 않는다(2026-12-11).
+        station = db.get(StationConfig, cam)
+        if station is None:
+            station = StationConfig(cam_id=cam)
+            db.add(station)
+        before = {"item_code": station.item_code, "lot": station.lot,
+                  "work_order": station.work_order}
+        station.item_code, station.lot, station.work_order = (
+            item, body.lot.strip(), body.work_order.strip())
+        station.order_updated_by = user.username
+        station.order_updated_at = now
+        after = {"item_code": station.item_code, "lot": station.lot,
+                 "work_order": station.work_order}
+        write_log(
+            db,
+            category=LogCategory.USER,
+            message=(f"master.active.work-order [station={cam}] "
+                     f"{before['work_order']}→{after['work_order']} "
+                     f"lot={after['lot']} item={after['item_code']} by={user.username}"),
+            payload={"scope": f"station={cam}", "cam_id": cam, "before": before, "after": after},
+            commit=False,
+        )
+        db.commit()
+        db.refresh(station)
+        order_rev.bump()
+        return _active_out(row, station)
     if not row:
         row = ActiveOrder(id=1)
         db.add(row)
     before = {"item_code": row.item_code, "lot": row.lot, "work_order": row.work_order}
     row.item_code, row.lot, row.work_order = item, body.lot.strip(), body.work_order.strip()
     row.updated_by = user.username
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = now
     after = {"item_code": row.item_code, "lot": row.lot, "work_order": row.work_order}
     write_log(
         db,
         category=LogCategory.USER,
         message=(f"master.active.work-order {before['work_order']}→{after['work_order']} "
                  f"lot={after['lot']} item={after['item_code']} by={user.username}"),
-        payload={"before": before, "after": after},
+        payload={"scope": "global", "before": before, "after": after},
         commit=False,
     )
     db.commit()
     db.refresh(row)
+    order_rev.bump()
     return _active_out(row)
 
 
 @active_router.delete("/active/work-order", response_model=Optional[ActiveOrderOut])
 def release_work_order(
     work_order: Optional[str] = None,
+    cam_id: Optional[str] = None,
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(require_min_role(_ORDER_SELECT_MIN_ROLE)),
 ):
     """작업지시를 검사기에서 뗀다(2026-12-02, 작업자 권한) — 작업지시를 완료·취소했을 때.
 
     LOT·작업지시 번호만 비운다(품목·검사 모드는 그대로). 안 떼면 끝난 작업지시의 LOT 으로
-    검사 결과가 계속 쌓인다. `work_order` 를 주면 **지금 걸린 것이 그 번호일 때만** 뗀다 —
-    그사이 다른 작업지시로 바뀌었으면 건드리지 않는다. 오더가 없으면 null.
+    검사 결과가 계속 쌓인다.
+
+    무엇을 떼나(2026-12-11 스테이션별 오더):
+    - `work_order` 를 주면 **그 번호가 걸린 곳 전부**(전역 오더 + 그 번호가 걸린 모든 스테이션)에서
+      뗀다 — 끝난 작업지시가 어느 스테이션에도 남지 않게. 그사이 다른 작업지시로 바뀐 곳은 그대로.
+    - `work_order` 없이 `cam_id` 만 주면 그 스테이션에 지금 적용 중인 것(스테이션 오더가 있으면
+      그것, 없으면 전역)을 뗀다.
+    - 둘 다 없으면 전역 오더를 뗀다(종전).
+    스테이션 오더는 LOT·작업지시만 비우고 **남긴다** — 지우면 그 스테이션이 말없이 전역의 다른
+    LOT 으로 넘어간다. 전역을 따르게 하려면 `DELETE /master/stations/{cam_id}/order`.
+    응답은 `cam_id`(없으면 전역)에 지금 적용되는 오더. 아무것도 없으면 null.
     """
     row = db.get(ActiveOrder, 1)
-    if not row:
-        return None
-    if work_order is not None and (row.work_order or "") != work_order:
-        return _active_out(row)
-    if row.lot is None and row.work_order is None:
-        return _active_out(row)
-    before = {"lot": row.lot, "work_order": row.work_order}
-    row.lot, row.work_order = None, None
-    row.updated_by = user.username
-    row.updated_at = datetime.now(timezone.utc)
-    write_log(
-        db,
-        category=LogCategory.USER,
-        message=(f"master.active.work-order release {before['work_order']} "
-                 f"lot={before['lot']} by={user.username}"),
-        payload={"before": before, "after": {"lot": None, "work_order": None}},
-        commit=False,
-    )
-    db.commit()
-    db.refresh(row)
-    return _active_out(row)
+    asked = db.get(StationConfig, cam_id) if cam_id else None
+    now = datetime.now(timezone.utc)
+    released: list[dict] = []
+
+    def _release_global() -> None:
+        if row is None or (row.lot is None and row.work_order is None):
+            return
+        released.append({"scope": "global", "lot": row.lot, "work_order": row.work_order})
+        row.lot, row.work_order = None, None
+        row.updated_by = user.username
+        row.updated_at = now
+
+    def _release_station(st: StationConfig) -> None:
+        if st.lot is None and st.work_order is None:
+            return
+        released.append({"scope": f"station={st.cam_id}", "lot": st.lot,
+                         "work_order": st.work_order})
+        st.lot, st.work_order = None, None
+        st.order_updated_by = user.username
+        st.order_updated_at = now
+
+    if work_order is not None:
+        if row is not None and (row.work_order or "") == work_order:
+            _release_global()
+        for st in db.execute(
+            select(StationConfig).where(StationConfig.work_order == work_order)
+        ).scalars().all():
+            if station_has_order(st):
+                _release_station(st)
+    elif station_has_order(asked):
+        _release_station(asked)
+    else:
+        _release_global()
+
+    for rel in released:
+        write_log(
+            db,
+            category=LogCategory.USER,
+            message=(f"master.active.work-order release [{rel['scope']}] {rel['work_order']} "
+                     f"lot={rel['lot']} by={user.username}"),
+            payload={"scope": rel["scope"],
+                     "before": {"lot": rel["lot"], "work_order": rel["work_order"]},
+                     "after": {"lot": None, "work_order": None}},
+            commit=False,
+        )
+    if released:
+        db.commit()
+        order_rev.bump()
+    return _active_out(db.get(ActiveOrder, 1), db.get(StationConfig, cam_id) if cam_id else None)
 
 
 @active_router.put("/active/stage", response_model=ActiveOrderOut)
@@ -366,9 +511,12 @@ def put_active_stage(
         scope = "global"
         after = row.inspection_stage
 
-    row.item_code = body.item_code
-    row.updated_by = user.username
-    row.updated_at = now
+    if not station_has_order(station):
+        # 그 스테이션만의 오더가 있으면 화면이 보낸 품목은 그 스테이션 것이다 — 전역 오더의
+        # 품목을 덮어쓰면 다른 스테이션이 엉뚱한 기준으로 검사한다(2026-12-11).
+        row.item_code = body.item_code
+        row.updated_by = user.username
+        row.updated_at = now
     write_log(
         db,
         category=LogCategory.USER,
@@ -383,6 +531,7 @@ def put_active_stage(
     db.refresh(row)
     if station is not None:
         db.refresh(station)
+    order_rev.bump()
     return _active_out(row, station)
 
 
@@ -391,7 +540,13 @@ def clear_active_order(
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(require_min_role(Role.QUALITY)),
 ):
-    """현재 검사 오더 해제(quality+). 이후 워커는 env 기본 품목으로 복귀."""
+    """현재 검사 오더(전역) 해제(quality+).
+
+    워커는 다음 확인 때 LOT·작업지시를 떼고 env LOT(`AIVIS_LOT`, 없으면 날짜)으로 찍는다 — 해제된
+    작업지시로 실적이 계속 쌓이지 않게(2026-12-11, 종전엔 워커가 마지막 값을 끝까지 유지했다).
+    품목·검사 모드는 바꾸지 않는다(검사 중인 제품의 기준이 갑자기 바뀌면 전부 NG 가 된다).
+    스테이션만의 오더가 걸린 스테이션은 그대로다.
+    """
     row = db.get(ActiveOrder, 1)
     if row:
         db.delete(row)
@@ -402,6 +557,7 @@ def clear_active_order(
             commit=False,
         )
         db.commit()
+        order_rev.bump()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

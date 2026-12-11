@@ -14,6 +14,7 @@ _TMPDIR = tempfile.mkdtemp(prefix="aivis_mes_test_")
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{os.path.join(_TMPDIR, 'mes.db')}")
 os.environ.setdefault("AIVIS_SEED_ON_STARTUP", "false")
 os.environ.setdefault("MES_MODE", "table")
+os.environ.setdefault("AIVIS_LOCAL_QUEUE_RETRY_S", "0")   # 로컬 큐 주기 재처리 스레드는 시험에서 끈다
 
 
 @pytest.fixture

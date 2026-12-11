@@ -43,7 +43,8 @@ def test_poll_stores_and_marks_consumed(client):
     r = client.post("/intake/poll", headers=token())
     assert r.status_code == 200, r.text
     assert r.json() == {"scanned": 3, "stored": 3, "updated": 0, "duplicate": 0,
-                        "marked": 3, "error": None}
+                        "marked": 3, "error": None,
+                        "rejected": 0}  # 2026-12-11 추가(기존 필드는 그대로)
 
     rows = _iface_rows()
     assert all(x["consumed"] for x in rows), "가져간 행은 consumed=true"

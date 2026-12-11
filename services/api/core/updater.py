@@ -151,6 +151,10 @@ def current_version() -> dict[str, Any]:
     }
 
 
+#: '새 버전 확인' 이 보는 브랜치의 기본값. 환경변수 AIVIS_BRANCH 가 우선한다.
+DEFAULT_BRANCH = "main"
+
+
 def check_remote(branch: Optional[str] = None) -> dict[str, Any]:
     """원격에 새 버전이 있는지 확인(네트워크 사용, 변경은 하지 않는다).
 
@@ -158,7 +162,9 @@ def check_remote(branch: Optional[str] = None) -> dict[str, Any]:
     """
     if not git_available():
         return {"reachable": False, "behind": None, "error": "git 저장소가 아닙니다"}
-    target = branch or os.getenv("AIVIS_BRANCH", "claude/eloquent-gauss-O6wDP")
+    # 기본은 main — 현장 업데이트 스크립트(scripts/aivis-update.sh·aivis-autoupdate.sh)와 같은 브랜치를 본다
+    # (2026-12-11, 결함 D-14: 종전 기본값이 개발 브랜치라 '새 버전 확인' 이 실제 적용 대상과 다른 곳을 봤다).
+    target = branch or (os.getenv("AIVIS_BRANCH") or "").strip() or DEFAULT_BRANCH
     rc, out = _git("fetch", "origin", target, timeout=60.0)
     if rc != 0:
         return {

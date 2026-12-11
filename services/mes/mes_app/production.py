@@ -57,6 +57,9 @@ class Production:
     crate_mismatch: int = 0
     first_at: Optional[datetime] = None
     last_at: Optional[datetime] = None
+    #: 작업지시를 **끝낸 뒤에 찍힌** 검사 행 수(2026-12-11). 0 이 아니고 계속 늘면 검사기가 아직
+    #: 그 작업지시(LOT)에 걸려 있다 — 검사기에서 떼지 않았다. 실적에는 들어간다(지우지 않는다).
+    after_close_rows: int = 0
 
     def as_dict(self) -> dict:
         d = asdict(self)
@@ -69,7 +72,9 @@ def effective_verdict(r: QualityRecord) -> str:
     return (r.manual_verdict or r.final_verdict or "").upper()
 
 
-def summarize(records: Iterable[QualityRecord]) -> Production:
+def summarize(records: Iterable[QualityRecord],
+              closed_at: Optional[datetime] = None) -> Production:
+    """closed_at: 작업지시를 끝낸(완료·취소) 시각 — 그 뒤에 찍힌 행을 따로 센다."""
     p = Production()
     stages: dict[str, StageStat] = {}
     for r in records:
@@ -78,6 +83,8 @@ def summarize(records: Iterable[QualityRecord]) -> Production:
         if ts is not None:
             p.first_at = ts if p.first_at is None or ts < p.first_at else p.first_at
             p.last_at = ts if p.last_at is None or ts > p.last_at else p.last_at
+            if closed_at is not None and ts > closed_at:
+                p.after_close_rows += 1
         if r.inspection_stage == CRATE:
             p.crate_count += 1
             p.crate_tubes += int(r.count_detected or 0)
@@ -113,14 +120,30 @@ def summarize(records: Iterable[QualityRecord]) -> Production:
 
 
 def records_for(db: Session, wo: WorkOrder) -> list[QualityRecord]:
-    """작업지시의 검사결과: 작업지시 번호가 같거나, 번호 없이 LOT 이 같은 것."""
+    """작업지시의 검사결과.
+
+    1) 작업지시 번호가 같은 것.
+    2) LOT 이 같고, 번호가 없거나 **MES 에 없는 번호**인 것(2026-12-11).
+       검사기에 작업지시 번호를 손으로 넣다 틀렸거나(대시보드 오더 폼), MES 를 다시 깔아 번호가
+       달라진 경우다. 종전엔 이런 행이 이 작업지시에도 '작업지시 없는 LOT' 에도 나오지 않았다 —
+       받았는데 어느 화면에도 없는 실적이 생겼다. 다른 작업지시의 번호가 적힌 행은 그쪽 것이다(1).
+    그래서 받은 행은 항상 **작업지시 하나 또는 '작업지시 없는 LOT'** 중 한 곳에만 나온다.
+    """
+    known = select(WorkOrder.wo_no)
     return list(db.execute(
         select(QualityRecord).where(or_(
             QualityRecord.work_order == wo.wo_no,
             and_(QualityRecord.lot == wo.lot,
-                 or_(QualityRecord.work_order.is_(None), QualityRecord.work_order == "")),
+                 or_(QualityRecord.work_order.is_(None), QualityRecord.work_order == "",
+                     QualityRecord.work_order.not_in(known))),
         ))
     ).scalars())
+
+
+def summarize_for(db: Session, wo: WorkOrder) -> Production:
+    """작업지시의 생산실적(끝낸 뒤 찍힌 행 수 포함)."""
+    closed = wo.finished_at if wo.status in ("DONE", "CANCELLED") else None
+    return summarize(records_for(db, wo), closed_at=closed)
 
 
 def progress_pct(good: int, plan: int) -> Optional[float]:

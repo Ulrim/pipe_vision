@@ -59,8 +59,12 @@
 | `mes_claim` | 고객 클레임 | claim_no(`CL-…`), 고객, LOT, 부적합 수량, 유형(LEN/OIL/DIS/SCR/COUNT/ETC), 발생일, OPEN/CLOSED |
 | `mes_intake_run` | 수신 기록 | 시각, 방식, 신규, 갱신, 오류(받은 것이 있거나 오류난 회차만, 최근 500) |
 
-- **작업지시 ↔ 검사결과**: 작업지시 번호가 같거나, 번호 없이 **LOT 이 같은** 결과. 그래서
-  작업지시마다 LOT 은 하나(UNIQUE). 검사기에 작업지시 번호를 안 넣어도 LOT 으로 이어진다.
+- **작업지시 ↔ 검사결과**: 작업지시 번호가 같거나, **LOT 이 같고 번호가 없거나 MES 에 없는 번호**인 결과
+  (2026-12-11 — 종전엔 '번호 없이 LOT 이 같은' 것만이라, 번호를 틀리게 넣은 검사는 받았는데도 작업지시에도
+  '작업지시 없는 검사'에도 나오지 않았다). 다른 작업지시의 번호가 적힌 행은 LOT 이 같아도 그쪽 것이다.
+  그래서 받은 행은 항상 **작업지시 하나 또는 '작업지시 없는 LOT'** 한 곳에만 나온다. 작업지시마다 LOT 은
+  하나(UNIQUE) — 취소한 작업지시의 LOT 도 다시 쓸 수 없다(새 작업지시는 새 LOT).
+  검사기에 작업지시 번호를 안 넣어도 LOT 으로 이어지고, 작업지시를 **나중에** 만들어도 그 LOT 의 검사가 붙는다.
 - 첫 검사결과가 들어오면 작업지시가 **자동으로 RUNNING**(시작 시각 = 첫 검사). 결과가 먼저
   와 있던 LOT 으로 작업지시를 만들면 만들 때 바로 RUNNING.
 - 시각은 모두 UTC 로 저장하고 응답에 `+00:00` 을 붙인다(sqlite 도 — 브라우저가 9시간 어긋나게
@@ -83,6 +87,12 @@
 
 생산실적은 **저장하지 않고 매번 센다.** 재확인 결과가 나중에 바뀌면(AIVIS 가 같은 멱등키로
 다시 내놓는다) 저장해 둔 실적이 틀어지기 때문이다.
+
+**끝낸 뒤에 찍힌 검사(`after_close_rows`, 2026-12-11)**: 작업지시를 완료·취소한 시각 뒤에 그 작업지시(LOT)로
+들어온 검사 행 수. 실적에는 종전대로 들어간다(지우지도 빼지도 않는다 — 실제로 찍힌 제품이다). 0 이 아니고
+계속 늘면 **검사기가 아직 그 작업지시에 걸려 있다**는 뜻이다(작업자 화면에서 떼지 않았다). 지시수량을 넘겨
+찍는 것은 막지 않는다 — 진척률이 100% 를 넘는 것으로 보인다. `GET /work-orders`·`/work-orders/{id}` 응답과
+`production.after_close_rows`.
 
 ## 5. 월 KPI — 손으로 넣던 값을 기록에서 (`mes_app/kpi.py`)
 
@@ -124,9 +134,9 @@
 ### 6.3 수신·연계
 | 메서드 | 경로 | 권한 | 설명 |
 |---|---|---|---|
-| POST | `/intake/quality` | 수신 토큰(`MES_INTAKE_TOKEN`, 비우면 무인증) | AIVIS REST 연계 수신. 같은 키는 **갱신**하고 200 `{status: stored\|updated\|duplicate}` |
-| POST | `/intake/poll` | quality+ | 지금 가져오기(테이블 연계가 꺼져 있으면 409) |
-| GET | `/intake/status` | operator+ | 연계 현황(폴러 상태·마지막 결과·인터페이스 미수신 건수·오류·수신 기록) |
+| POST | `/intake/quality` | 수신 토큰(`MES_INTAKE_TOKEN`, 비우면 무인증) | AIVIS REST 연계 수신. 같은 키는 **갱신**하고 200 `{status: stored\|updated\|duplicate}`. 받을 수 없는 내용은 **422**(2026-12-11 — 종전 일부 500), 자기 쪽 DB 장애만 500 |
+| POST | `/intake/poll` | quality+ | 지금 가져오기(테이블 연계가 꺼져 있으면 409). 응답에 `rejected`(이번에 건너뛴 행 수) 추가 |
+| GET | `/intake/status` | operator+ | 연계 현황(폴러 상태·마지막 결과·인터페이스 미수신 건수·오류·수신 기록). 2026-12-11 `interface_rejected`(내용이 잘못돼 건너뛰는 행 수)·`interface_rejected_reason`(가장 최근 사유) |
 | GET | `/quality?lot=&work_order=&limit=` | operator+ | 받은 품질이력(추적) |
 | GET | `/health` | 공개 | `{status, db, table_intake, service:"mes"}` |
 
@@ -142,6 +152,13 @@
    덮어쓰지는 않는다.
 6. 인터페이스 테이블은 **반영(reflection)** 으로 읽는다 — 새 컬럼이 없는 예전 AIVIS 도 동작한다.
 7. 표시에 실패하면(잠김 등) 다음 회차에 다시 읽혀 `duplicate` 로 끝난다(적재는 한 번).
+8. **잘못된 행은 그 행만 건너뛴다(2026-12-11).** 배치 안의 한 행이 내용 오류(LOT 빈 값·형식 오류·제약 위반)면
+   한 행씩 다시 넣어 나머지는 받고, 그 행은 `consumed=false` 로 둔 채 10분 뒤 다시 읽는다(AIVIS 가 그 행을
+   고치면 바로). 종전엔 배치 전체를 되돌리고 같은 500건을 영원히 다시 읽었다 — 한 행이 그 뒤 전부를 막았다.
+   건너뛰는 목록은 프로세스 메모리에 있다(재시작하면 한 번 다시 시도한 뒤 다시 건너뛴다). 잠김·연결 같은
+   일시 오류는 종전대로 배치를 통째로 되돌리고 다음 회차에 다시 한다.
+9. **밀린 것은 이어서 받는다(2026-12-11).** 배치가 꽉 차서 왔으면(더 있다) 주기를 기다리지 않고 바로 다음
+   배치를 읽는다(한 주기에 최대 200배치, 오류가 나면 멈추고 주기를 기다린다). 순서는 id 오름차순 그대로.
 
 ## 8. 설치·설정
 
@@ -236,6 +253,10 @@ API 와 함께 자동으로 뜬다(`AIVIS_RUN_MES=true`, `MES_PORT=8100`). API v
   연계율, 상태 API, 증빙 출력). `tests/e2e/test_mes_e2e.py` 에 "MES 정지 → 검사 → 재기동 → 전 건
   수신, 중복 0"(table·rest).
 - 대시보드 `src/pages/Mes*.test.tsx`, `src/api/mes.test.ts`.
+- 2026-12-11 현장 보완: `services/mes/tests/test_field_hardening.py`(받은 행은 한 곳에만·끝낸 뒤 찍힌 행·
+  잘못된 행 격리·REST 422·밀린 것 이어 받기), `services/api/tests/test_station_order.py`(스테이션별 오더·
+  `order_rev`), `services/api/mes/tests/test_field_hardening.py`(경고 간격·상태 요약·연계 표 정리·sqlite 색인),
+  `services/vision/tests/test_order_switch.py`(기동 때 오더 읽기·비워진 오더·즉시 전환·날마다 바뀌는 기본 LOT).
 
 ---
 

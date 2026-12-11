@@ -6,14 +6,14 @@ import logging
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
-from sqlalchemy import Text, cast, select
+from pydantic import BaseModel, TypeAdapter
+from sqlalchemy import Text, cast, func, select
 from sqlalchemy.orm import Session
 
 from aivis_types import (
@@ -25,7 +25,7 @@ from aivis_types import (
     Verdict,
 )
 
-from core import heartbeat, live, local_queue, remote_storage
+from core import heartbeat, live, local_queue, order_rev, remote_storage
 from core.config import get_settings
 from core.inspection_service import save_inspection
 from core.training import is_training_lot, not_training
@@ -40,6 +40,7 @@ from db.base import SessionLocal, get_db
 from db.models import Inspection
 from db.serialize import inspection_to_schema
 from mes.adapter import restage_after_review
+from mes.config import get_mes_config
 from ws.alarm import tracker
 from ws.hub import hub, make_event
 
@@ -90,7 +91,9 @@ class BatchStatus(BaseModel):
     mismatch: bool = False  # detected != expected
     proc_time_ms: int = 0
     stage: Optional[str] = None  # 지금 돌고 있는 검사 모드(InspectionStage 값)
-    error: Optional[str] = None  # 취득/검사 오류 요약(정상은 None)
+    error: Optional[str] = None  # 취득/검사 오류 요약(정상은 None). 2026-12-11 부터 한국어 한 줄
+    #: 오류 원문(예외 문자열, 2026-12-11). 구 워커는 안 보낸다 — 그때는 error 가 원문이다.
+    error_detail: Optional[str] = None
     host: Optional[WorkerHost] = None  # 그 파이 자신의 상태(구 워커는 안 보냄)
     # 단계별 처리시간 ms(2026-10-10): grab/infer/save/total/per_ea/n/post.
     # proc_time_ms 는 이제 취득~저장(§1.2 정의) — 이 분해로 어디가 느린지 본다.
@@ -114,10 +117,9 @@ def _save_with_backup(
     created=False 는 자연키 중복(엣지 스풀 재전송 등)으로 기존 행을 반환한 경우.
     네트워크/DB 일시 장애에도 검사결과 유실을 막아 저장 성공률 100% 를 노린다.
     """
-    settings = get_settings()
     db = SessionLocal()
     try:
-        row, created = save_inspection(db, result, mes_mode=settings.mes_mode)
+        row, created = save_inspection(db, result, mes_mode=get_mes_config().mode)
         saved = inspection_to_schema(row)
         # 저장 성공 로그(M15: db 카테고리). 중복(dedup)도 구분해 기록.
         outcome = "ok" if created else "dedup"
@@ -126,9 +128,11 @@ def _save_with_backup(
             category=LogCategory.DB,
             message=f"inspection.store {outcome} id={row.id} lot={row.lot} verdict={row.final_verdict}",
         )
+        local_queue.note_store(True)
         return saved, created
     except Exception as exc:
         db.rollback()
+        local_queue.note_store(False, exc)   # /health 의 db_write — 실제 저장이 곧 쓰기 확인이다
         # 저장 실패 로그(M15: error 카테고리). 로그 적재 자체도 실패하면 무시.
         try:
             write_log(
@@ -185,7 +189,8 @@ async def create_inspection(
     """
     outcome = _save_with_backup(result)
     if outcome is None:
-        # 백업됨 — 워치독이 재처리. 데이터는 유실되지 않음.
+        # 백업됨 — API 안의 주기 재처리(core/local_queue.start_retry_loop, 기본 30초)가 다시 넣는다.
+        # 데이터는 유실되지 않음. 밀린 건수는 /health·/system/status·KPI 에 드러난다.
         return {
             "status": "queued",
             "detail": "DB 저장 실패: 로컬 큐 백업됨, 재시도 예정",
@@ -268,6 +273,7 @@ async def broadcast_status(
             "mismatch": body.mismatch,
             "proc_time_ms": body.proc_time_ms,
             "error": body.error,
+            "error_detail": body.error_detail,
             "timings": body.timings,
             "waiting": body.waiting,
             "lot": body.lot,
@@ -282,35 +288,78 @@ async def broadcast_status(
     # 응답에 화면의 요청을 싣는다(2026-10-20): 라이브 뷰를 보는 화면이 있으면 live, 1장 촬영
     # 요청이 있으면 capture(한 번만). 워커는 이걸 보고 영상을 올리거나 1장 찍는다(core/live.py).
     want_live, want_capture = live.wants(body.cam_id)
-    return {"status": "broadcast", "live": want_live, "capture": want_capture}
+    # order_rev(2026-12-11): 오더·모드가 바뀌면 값이 달라진다 — 워커가 15초 폴링을 기다리지 않고
+    # 바로 GET /master/active 를 다시 읽는다(core/order_rev.py).
+    return {"status": "broadcast", "live": want_live, "capture": want_capture,
+            "order_rev": order_rev.current()}
 
 
 @router.post("/retry-queue")
 def retry_local_queue(
     _user: CurrentUser = Depends(require_role(Role.QUALITY, Role.ADMIN)),
 ):
-    """로컬 큐에 백업된 검사결과를 재저장(워치독/수동 트리거)."""
-    settings = get_settings()
+    """로컬 큐에 백업된 검사결과를 지금 재저장(수동). 평소에는 API 가 주기적으로 한다(2026-12-11).
 
-    def saver(r: InspectionResult) -> None:
-        db = SessionLocal()
+    응답 `{drained, pending, error}` — `error` 는 아직 못 넣은 건이 있을 때의 사유(없으면 null).
+    """
+    return local_queue.drain_to_db()
+
+
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_KST = timezone(timedelta(hours=9))
+_DT = TypeAdapter(datetime)
+
+
+def parse_period_bound(value: Optional[str], *, end: bool, name: str) -> tuple[Optional[datetime], bool]:
+    """조회 기간의 한쪽 끝. (시각, 그 시각을 포함하지 않는가) 를 돌려준다.
+
+    - **날짜만**(`2026-12-11`) 오면 **한국 날짜의 하루**로 읽는다(2026-12-11). 시작이면 그날 0시(KST),
+      끝이면 **그날 전체를 포함** — 다음 날 0시(KST) 미만. 종전엔 0시 **UTC** 로 읽어, 한국 9시 이전의
+      검사가 전날로 넘어가고 끝 날짜의 검사는 0시 정각 것만 잡혔다.
+    - 시각까지 오면(`2026-12-11T05:00:00Z`, `…+09:00`) 종전 그대로 — 그 시각 이상 / 이하.
+    """
+    if value is None or not str(value).strip():
+        return None, False
+    text = str(value).strip()
+    if _DATE_ONLY.match(text):
         try:
-            save_inspection(db, r, mes_mode=settings.mes_mode)
-        finally:
-            db.close()
+            day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=_KST)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"{name}: 날짜 형식은 YYYY-MM-DD") from None
+        if end:
+            return (day + timedelta(days=1)).astimezone(timezone.utc), True
+        return day.astimezone(timezone.utc), False
+    try:
+        return _DT.validate_python(text), False
+    except Exception:  # noqa: BLE001 - pydantic ValidationError
+        raise HTTPException(
+            status_code=422,
+            detail=f"{name}: 날짜(YYYY-MM-DD, 한국 날짜) 또는 시각(ISO 8601)이어야 한다") from None
 
-    drained = local_queue.drain(saver)
-    return {"drained": drained, "pending": local_queue.pending_count()}
+
+def _apply_period(stmt, from_raw: Optional[str], to_raw: Optional[str]):
+    start, _ = parse_period_bound(from_raw, end=False, name="from")
+    stop, exclusive = parse_period_bound(to_raw, end=True, name="to")
+    if start is not None:
+        stmt = stmt.where(Inspection.inspected_at >= start)
+    if stop is not None:
+        stmt = stmt.where(Inspection.inspected_at < stop if exclusive
+                          else Inspection.inspected_at <= stop)
+    return stmt
 
 
 @router.get("", response_model=list[InspectionResult])
 def list_inspections(
+    response: Response,
     db: Session = Depends(get_db),
     lot: Optional[str] = Query(None),
     item: Optional[str] = Query(None, description="item_code"),
     verdict: Optional[Verdict] = Query(None, description="final_verdict OK/NG"),
-    from_: Optional[datetime] = Query(None, alias="from"),
-    to: Optional[datetime] = Query(None),
+    from_: Optional[str] = Query(
+        None, alias="from",
+        description="시작. 날짜만(YYYY-MM-DD)이면 한국 날짜의 0시, 시각(ISO 8601)이면 그 시각 이상"),
+    to: Optional[str] = Query(
+        None, description="끝. 날짜만이면 한국 날짜의 그날 전체 포함, 시각이면 그 시각 이하"),
     cam_id: Optional[str] = Query(None, description="스테이션(카메라) ID"),
     stage: Optional[str] = Query(
         None, description="검사 단계(모드): CUT_LENGTH|POST_WASH_SURFACE|CRATE_COUNT"
@@ -323,6 +372,9 @@ def list_inspections(
 
     스테이션이 2대 이상이면 길이 행과 개수 행이 한 표에 섞인다(2026-10-08).
     cam_id·stage 로 갈라 볼 수 있어야 "어느 스테이션의 NG 인가" 를 읽는다.
+
+    응답 본문은 종전대로 배열이다. 조건에 맞는 **전체 건수**는 `X-Total-Count` 헤더로 낸다
+    (2026-12-11 — 화면이 "몇 건 중 몇 건" 과 쪽 수를 알 수 있게. limit·offset 과 무관한 수).
     """
     stmt = select(Inspection)
     if lot:
@@ -335,10 +387,9 @@ def list_inspections(
         stmt = stmt.where(Inspection.cam_id == cam_id)
     if stage:
         stmt = stmt.where(Inspection.inspection_stage == stage.upper())
-    if from_:
-        stmt = stmt.where(Inspection.inspected_at >= from_)
-    if to:
-        stmt = stmt.where(Inspection.inspected_at <= to)
+    stmt = _apply_period(stmt, from_, to)
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar() or 0
+    response.headers["X-Total-Count"] = str(int(total))
     stmt = stmt.order_by(Inspection.inspected_at.desc()).limit(limit).offset(offset)
     rows = db.execute(stmt).scalars().all()
     return [inspection_to_schema(r) for r in rows]

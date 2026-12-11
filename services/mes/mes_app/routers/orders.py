@@ -17,7 +17,7 @@ from mes_app.common import next_no
 from mes_app.db import get_db
 from mes_app.models import SalesOrder, Shipment, WorkOrder
 from mes_app.plant import close_open_operations, ensure_operations, sync_produce_txn
-from mes_app.production import progress_pct, records_for, summarize
+from mes_app.production import progress_pct, summarize_for
 from mes_app.schemas import (
     ProductionOut,
     SalesOrderIn,
@@ -96,7 +96,7 @@ def patch_order(so_id: int, body: SalesOrderPatch, db: Session = Depends(get_db)
 
 def _wo_out(db: Session, wo: WorkOrder, prod=None) -> WorkOrderOut:
     if prod is None:
-        prod = summarize(records_for(db, wo))
+        prod = summarize_for(db, wo)
     out = WorkOrderOut.model_validate(wo)
     if wo.so_id:
         so = db.get(SalesOrder, wo.so_id)
@@ -107,6 +107,7 @@ def _wo_out(db: Session, wo: WorkOrder, prod=None) -> WorkOrderOut:
     out.inspected_rows = prod.inspected_rows
     out.progress_pct = progress_pct(prod.good_qty, wo.plan_qty)
     out.last_at = prod.last_at
+    out.after_close_rows = prod.after_close_rows
     return out
 
 
@@ -153,7 +154,7 @@ def create_work_order(body: WorkOrderIn, db: Session = Depends(get_db),
     ensure_operations(db, wo)  # 공정 목록을 지금 라우팅에서 복사한다(docs/MES.md §11.2)
     # 검사결과가 먼저 들어와 있던 LOT(작업지시를 늦게 만든 경우)은 바로 진행 중으로 —
     # 시작 시각은 첫 검사.
-    prod = summarize(records_for(db, wo))
+    prod = summarize_for(db, wo)
     if prod.first_at is not None:
         wo.status, wo.started_at = "RUNNING", prod.first_at
         db.commit()
@@ -167,7 +168,7 @@ def get_work_order(wo_id: int, db: Session = Depends(get_db),
     wo = db.get(WorkOrder, wo_id)
     if not wo:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "작업지시 없음")
-    prod = summarize(records_for(db, wo))
+    prod = summarize_for(db, wo)
     return WorkOrderDetail(work_order=_wo_out(db, wo, prod),
                            production=ProductionOut(**prod.as_dict()))
 

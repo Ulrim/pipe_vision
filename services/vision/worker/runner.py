@@ -57,7 +57,8 @@ from .client import ApiClient
 from .hostinfo import HostInfo
 from .timing import CycleClock, per_ea_ms
 from vision.fieldio import SignalTower  # noqa: E402
-from .config import WorkerConfig
+from .config import WorkerConfig, default_lot
+from .errors import error_fields
 from .dataset import ensure_dataset
 from .live import LivePublisher, LockedCamera
 from .spool import SpoolQueue
@@ -97,6 +98,11 @@ def _ng_flag(final_verdict) -> int:
     """
     val = getattr(final_verdict, "value", final_verdict)
     return 1 if val == "NG" else 0
+
+
+#: 서버가 오더 변경을 알려 왔을 때(order_rev) 다시 읽기까지의 최소 간격(초). 서버에 닿지 않는
+#: 동안, 또는 API 프로세스가 여러 개라 표식이 번갈아 바뀌는 구성에서 매 사이클 두드리지 않게 한다.
+_ORDER_RELOAD_MIN_GAP_S = 2.0
 
 
 class Worker:
@@ -147,10 +153,16 @@ class Worker:
         # item_reload_s 주기로 재조회한다(핫리로드 — 재시작 없이 캘리브레이션 반영).
         self._last_item_reload: Optional[datetime] = None
         # 발주 기반 현재 오더(웹 PUT /master/active). None 이면 env 기본값 사용.
-        # 오더 해제(null) 시에도 마지막 값을 유지한다 — 일시 장애의 null 과
-        # 구분할 수 없으므로 전환은 항상 "새 오더 설정"으로만 일어난다(안전).
+        # 서버가 "오더 없음"(200 + null)이라고 **확인해 준** 경우에만 LOT·작업지시를 뗀다.
+        # 요청 실패(모름)는 마지막 값을 유지한다(2026-12-11 — 종전엔 둘을 구분하지 못해
+        # 오더를 해제해도 끝까지 마지막 LOT·작업지시로 찍었다).
         self._active_lot: Optional[str] = None
         self._active_work_order: Optional[str] = None
+        # 하트비트 응답의 오더 개정 표식(order_rev). 값이 바뀌면 15초 폴링을 기다리지 않고
+        # 다음 사이클에 오더를 다시 읽는다 — 작업지시를 고른 직후 찍힌 검사가 이전 LOT 으로
+        # 저장되는 창을 15초에서 한 사이클로 줄인다.
+        self._order_rev: Optional[str] = None
+        self._order_reload_due: bool = False
         # 활성 오더의 검사 단계(=모드). None 이면 env(AIVIS_INSPECTION_STAGE).
         # 테스트 벤치처럼 한 대로 길이→표면→개수를 번갈아 볼 때 HMI 에서 바꾼다.
         self._active_stage: Optional[str] = None
@@ -253,6 +265,16 @@ class Worker:
             return False
         # 기동 fetch 를 '마지막 리로드'로 기록 → 이후 item_reload_s 경과 시 재조회.
         self._last_item_reload = datetime.now(timezone.utc)
+        # 걸려 있는 오더를 **첫 검사 전에** 읽는다(2026-12-11). 종전엔 첫 폴링(15초 뒤)까지 env
+        # 품목·env LOT 으로 찍었다 — 워커가 다시 뜰 때마다(업데이트·전원·오류 재시작) 그사이
+        # 검사가 작업지시 없는 LOT 으로 가고, 오더 품목이 env 품목과 다르면 기준길이까지 틀렸다.
+        # 실패해도 기동은 계속한다(다음 주기에 다시 읽는다).
+        try:
+            if not self._maybe_switch_order():
+                self._order_reload_due = True
+        except Exception as exc:  # noqa: BLE001
+            self._order_reload_due = True
+            log.warning("기동 시 오더 확인 실패(다음 주기에 재시도): %s", exc)
         if not self._setup_camera():
             return False
         # 온도계 첫 읽기(1-wire ~0.75초)를 첫 검사 안이 아니라 지금 끝낸다.
@@ -282,12 +304,18 @@ class Worker:
                 return
             if self._last_item_reload is not None:
                 elapsed = (now - self._last_item_reload).total_seconds()
-                if elapsed < self.cfg.item_reload_s:
+                # 서버가 "오더가 바뀌었다"고 알려 왔으면(order_rev) 주기를 기다리지 않는다.
+                # 다만 최소 간격은 둔다 — 서버에 닿지 않는 동안 매 사이클 두드리지 않게.
+                wait = (min(self.cfg.item_reload_s, _ORDER_RELOAD_MIN_GAP_S)
+                        if self._order_reload_due else self.cfg.item_reload_s)
+                if elapsed < wait:
                     return
             # 재조회 시도 시각을 먼저 기록(성공/실패와 무관하게 주기 유지).
             self._last_item_reload = now
             # 1) 발주 기반 오더 확인(베스트에포트) — 품목/LOT/작업지시 전환.
-            self._maybe_switch_order()
+            #    서버 답을 받았을 때만 '바뀜' 표시를 내린다(못 받았으면 곧 다시 읽는다).
+            if self._maybe_switch_order():
+                self._order_reload_due = False
             # 2) 현재 품목의 기준정보 변경 반영(오더 전환 후의 품목 기준).
             fresh = self.client.refetch_item(self._cur_item_code())
             if fresh is None:
@@ -302,26 +330,34 @@ class Worker:
         except Exception as exc:  # noqa: BLE001
             log.warning("기준정보 재조회 예외(무시 — 기존 기준정보 유지): %s", exc)
 
-    def _maybe_switch_order(self) -> None:
+    def _maybe_switch_order(self) -> bool:
         """현재 검사 오더(GET /master/active)를 확인해 품목/LOT/작업지시 전환.
+
+        반환: 서버의 답을 받아 **반영까지 끝냈으면** True. 요청 실패·품목 조회 실패(전환 보류)는
+        False — 호출자가 곧 다시 시도한다.
 
         발주마다 품목(모양/외경/개수)·절단 길이가 달라진다(사용자 요구).
         웹에서 오더를 설정하면 여기서 감지해 **재시작 없이** 전환한다:
           - item_code 가 현재 품목과 다르면 해당 기준정보를 단발 재조회해 교체
             (+촬영 레시피 적용). 조회 실패 시 전환 보류(다음 주기 재시도).
           - lot/work_order 는 이후 검사 결과에 즉시 반영.
-          - 미설정(null)/요청 실패는 "정보 없음" — 아무 것도 바꾸지 않는다.
+          - 요청 실패는 "모름" — 아무 것도 바꾸지 않는다.
+          - 오더 없음(200 + null, 서버가 확인)은 **LOT·작업지시를 뗀다**(env LOT 으로 찍는다).
+            품목·검사 모드는 그대로 둔다 — 검사 중인 제품의 기준이 갑자기 바뀌면 전부 NG 가 된다.
         """
-        active = self.client.get_active_order(cam_id=self.cfg.cam_id)
+        active, known = self.client.get_active_order_state(cam_id=self.cfg.cam_id)
+        if not known:
+            return False
         if not active:
-            return
+            self._release_order()
+            return True
         target = str(active.get("item_code") or "")
         if not target:
-            return
+            return True
         if self.item is not None and target == self.item.item_code:
             # 같은 품목의 새 LOT/작업지시(연속 발주) — 라벨만 갱신.
             self._apply_active_meta(active)
-            return
+            return True
         fresh = self.client.refetch_item(target)
         if fresh is None:
             # 전환은 원자적(품목+LOT 동시): 품목 조회에 실패하면 LOT 도 바꾸지
@@ -330,7 +366,7 @@ class Worker:
                 "오더 전환 보류: 품목 %s 기준정보 조회 실패 — 다음 주기 재시도",
                 target,
             )
-            return
+            return False
         # 호출 경로상 self.item 은 항상 존재(startup 성공 후에만 루프 진입).
         old = self.item
         self.item = fresh
@@ -342,6 +378,20 @@ class Worker:
         )
         self._log_item_change(old, fresh)
         self._reapply_recipe_if_changed(old, fresh)
+        return True
+
+    def _release_order(self) -> None:
+        """오더가 해제됐다(서버 확인) — LOT·작업지시를 뗀다. 품목·모드는 그대로."""
+        if self._active_lot is None and self._active_work_order is None:
+            return
+        log.info(
+            "오더 해제: lot %s, 작업지시 %s 를 뗀다 → 이후 검사는 LOT %s, 작업지시 없음",
+            self._active_lot, self._active_work_order,
+            default_lot() if getattr(self.cfg, "lot_auto", False) else self.cfg.lot,
+        )
+        self._active_lot = None
+        self._active_work_order = None
+        self._training = False
 
     def _apply_active_meta(self, active: dict) -> None:
         """활성 오더의 LOT/작업지시/검사 단계를 반영(변경 시에만 로그)."""
@@ -391,8 +441,12 @@ class Worker:
         return self.item.item_code if self.item is not None else self.cfg.item_code
 
     def _cur_lot(self) -> str:
-        """검사 결과에 쓸 LOT — 활성 오더의 lot, 없으면 env/기본값."""
-        return self._active_lot or self.cfg.lot
+        """검사 결과에 쓸 LOT — 활성 오더의 lot, 없으면 env(AIVIS_LOT), 그것도 없으면 그날 날짜."""
+        if self._active_lot:
+            return self._active_lot
+        if getattr(self.cfg, "lot_auto", False):
+            return default_lot()
+        return self.cfg.lot
 
     def _cur_work_order(self) -> Optional[str]:
         return self._active_work_order
@@ -522,7 +576,8 @@ class Worker:
                     "mismatch": bool(mismatch),
                     "proc_time_ms": int(proc_time_ms),
                     "ts": ts,
-                    "error": error,
+                    # error = 한국어 요약(화면이 그대로 띄운다), error_detail = 예외 원문(2026-12-11).
+                    **error_fields(error),
                     "host": self._host_payload(),
                     # 단계별 처리시간(취득·판정·저장·직전 전송) — 어디가 느린지.
                     "timings": timings,
@@ -553,6 +608,13 @@ class Worker:
             self.live.activate()
         if resp.get("capture"):
             self._capture.set()
+        # 오더 개정 표식(2026-12-11): 바뀌었으면 다음 사이클에 오더를 다시 읽는다. 처음 본 값은
+        # 기억만 한다(기동 때 이미 읽었다). 서버가 다시 떠도 값이 달라져 한 번 다시 읽는다.
+        rev = resp.get("order_rev")
+        if isinstance(rev, str) and rev and rev != self._order_rev:
+            if self._order_rev is not None:
+                self._order_reload_due = True
+            self._order_rev = rev
 
     # --- 영상 트리거(2026-10-16) ---
     def _vision_mode(self) -> str:

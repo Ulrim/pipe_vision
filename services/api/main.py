@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from aivis_types import Role
 from core.prefix import StripPathPrefix, path_prefix_from_env
 from core.config import get_settings
-from core import remote_storage
+from core import local_queue, remote_storage
 from core.retention import cleanup_images, storage_usage
 from core.security import hash_password
 from db.base import SessionLocal, engine, init_db
@@ -145,6 +145,9 @@ def _start_mes_watchdog():
                           kwargs={"stop_event": stop, "sleep_fn": stop.wait},
                           name="mes-watchdog", daemon=True)
     th.start()
+    from mes.watchdog import register_thread
+
+    register_thread(th)  # GET /mes/status 가 워치독이 살아 있는지 본다
     return th, stop
 
 
@@ -163,12 +166,18 @@ async def lifespan(app: FastAPI):
     if get_settings().retention_enabled:
         task = asyncio.create_task(_retention_loop())
     wd_thread, wd_stop = _start_mes_watchdog()
+    # DB 저장 실패로 파일에 백업해 둔 검사결과를 주기적으로 다시 넣는다(결함 S-01, 2026-12-11).
+    lq_thread, lq_stop = local_queue.start_retry_loop()
     try:
         yield
     finally:
+        local_queue.stop_retry_loop(lq_thread, lq_stop)
         if wd_stop is not None:
             wd_stop.set()
             wd_thread.join(timeout=5)
+            from mes.watchdog import register_thread
+
+            register_thread(None)
         if task is not None:
             task.cancel()
             try:
@@ -193,6 +202,8 @@ app.add_middleware(
     allow_credentials=_settings.cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
+    # 다른 출처(Vercel 화면)의 브라우저가 읽을 수 있게 내놓는 응답 헤더(2026-12-11).
+    expose_headers=["X-Total-Count"],
 )
 
 app.include_router(auth.router)
@@ -214,7 +225,16 @@ app.add_middleware(StripPathPrefix, prefix=path_prefix_from_env())
 
 @app.get("/health", tags=["health"])
 def health():
-    """compose healthcheck 계약 엔드포인트."""
+    """compose healthcheck 계약 엔드포인트.
+
+    `status`·`db` 는 종전 그대로다(DB 에 닿으면 ok) — 런처·자동 업데이트의 정상 확인이 이 값을 본다.
+    2026-12-11(결함 S-05): `SELECT 1` 은 DB 를 **쓸 수 없어도** 통과한다(디스크 가득·읽기 전용).
+    그래서 따로 낸다(가볍다 — 파일 목록과 메모리 값만 본다, DB 에 쓰지 않는다):
+
+    - `db_write`: `ok` | `failing` | `unknown` — **마지막 검사결과 저장 시도**의 성패(기동 뒤 시도가 없으면 unknown).
+    - `store_pending`: DB 에 넣지 못해 파일로 보관 중인 검사결과 건수(자동으로 다시 넣는다).
+    - `degraded`·`degraded_reasons`: 위 둘 중 하나라도 나쁘면 true + 사유. `status` 는 바꾸지 않는다.
+    """
     settings = get_settings()
     db_ok = True
     try:
@@ -222,8 +242,24 @@ def health():
             conn.exec_driver_sql("SELECT 1")
     except Exception:
         db_ok = False
+    try:
+        lq = local_queue.status()
+    except Exception:  # noqa: BLE001 - 헬스체크는 죽지 않는다
+        lq = {"pending": None, "db_write": "unknown", "oldest_age_s": None, "last_error": None}
+    reasons: list[str] = []
+    if not db_ok:
+        reasons.append("db_down")
+    if lq.get("db_write") == "failing":
+        reasons.append("db_write_failing")
+    if lq.get("pending"):
+        reasons.append("store_pending")
     return {
         "status": "ok" if db_ok else "degraded",
         "db": "up" if db_ok else "down",
         "mes_mode": settings.mes_mode,
+        "db_write": lq.get("db_write"),
+        "store_pending": lq.get("pending"),
+        "store_oldest_age_s": lq.get("oldest_age_s"),
+        "degraded": bool(reasons),
+        "degraded_reasons": reasons,
     }
