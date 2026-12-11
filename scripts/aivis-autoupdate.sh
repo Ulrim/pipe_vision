@@ -27,7 +27,7 @@
 #   AIVIS_AUTOUPDATE_IDLE_MIN=20         마지막 검사 후 이만큼 지나야 적용
 #   AIVIS_AUTOUPDATE_REQUIRE_CI=true     자동 시험을 통과한 버전만(false 면 확인하지 않는다)
 #   AIVIS_AUTOUPDATE_HEALTH_S=240        재시작 뒤 정상 확인을 기다리는 시간(초)
-#   AIVIS_AUTOUPDATE_RESTART_WAIT_MIN=30 재시작 직전에 검사가 돌고 있으면 기다리는 최대 시간(분)
+#   AIVIS_AUTOUPDATE_RESTART_WAIT_MIN=30 재시작 직전에 검사가 돌고 있으면 기다리는 최대 시간(분). 넘으면 적용을 미룬다(강제 재시작 없음)
 #
 # 검사 데이터(DB·사진·스풀)는 AIVIS_HOME 에 있고 코드와 분리돼 있어 업데이트·되돌리기로 사라지지 않는다.
 # 종료 코드: 0 = 적용했거나 할 일이 없음(건너뜀 포함), 1 = 실패(되돌림 포함), 2 = 사용법 오류.
@@ -48,6 +48,7 @@ STATE_DIR="$AIVIS_HOME/update"
 STATUS_FILE="$STATE_DIR/auto.json"
 OFF_FILE="$STATE_DIR/auto.off"
 BAD_FILE="$STATE_DIR/auto.bad_commit"
+PENDING_FILE="$STATE_DIR/auto.restart_pending"   # 파일은 받았는데 재시작을 못 한 버전(다음 실행 때 재시작)
 LOG_FILE="$STATE_DIR/auto.log"
 LOCK_FILE="$STATE_DIR/auto.lock"
 
@@ -136,9 +137,13 @@ if os.path.isfile(db):
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         row = con.execute("SELECT max(inspected_at) FROM inspection").fetchone()
         if row and row[0]:
-            s = str(row[0]).replace("T", " ").replace("Z", "")[:26]
-            fmt = "%Y-%m-%d %H:%M:%S.%f" if "." in s else "%Y-%m-%d %H:%M:%S"
-            last = datetime.strptime(s, fmt).replace(tzinfo=timezone.utc).timestamp()
+            s = str(row[0]).strip().replace(" ", "T", 1)
+            if s.endswith("Z"):
+                s = s[:-1] + "+00:00"
+            dt = datetime.fromisoformat(s)        # 소수점·시간대가 있든 없든
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            last = dt.timestamp()
     except Exception:
         last = None
 if last is None:   # 워커 전용 파이: DB 가 없다 — 가장 최근에 저장된 사진 시각으로 본다
@@ -215,9 +220,76 @@ g rev-parse --git-dir >/dev/null 2>&1 || finish 1 failed "git 저장소가 아�
 
 # 동시에 두 번 돌지 않게 + 대시보드 버튼 업데이트가 도는 중이면 비킨다
 if [ "$MODE" = "run" ]; then
-  exec 9>"$LOCK_FILE" 2>/dev/null && { flock -n 9 || { log "이미 자동 업데이트가 돌고 있습니다."; exit 0; }; }
-  if pgrep -f "scripts/aivis-update.sh" >/dev/null 2>&1; then finish 0 skipped "수동 업데이트가 진행 중이라 건너뜁니다."; fi
+  # 주의: `exec 9>… 2>/dev/null` 로 쓰면 그 뒤 스크립트 전체의 오류 출력이 버려진다 — 묶어서 그 줄에만 건다.
+  { exec 9>"$LOCK_FILE"; } 2>/dev/null && { flock -n 9 || { log "이미 자동 업데이트가 돌고 있습니다."; exit 0; }; }
+  # 수동 업데이트(메뉴·대시보드 버튼)는 저장소의 잠금을 잡고 돈다 — 잡혀 있으면 비킨다.
+  UPDATE_LOCK="$(g rev-parse --absolute-git-dir 2>/dev/null)/aivis-update.lock"
+  if [ -e "$UPDATE_LOCK" ] && ! ( flock -n 8 ) 8<"$UPDATE_LOCK" 2>/dev/null; then
+    finish 0 skipped "수동 업데이트가 진행 중이라 건너뜁니다."
+  fi
 fi
+
+# --- 되돌리기·재시작·확인(아래 2)~9) 가 같이 쓴다) -----------------------------------
+NOTES=""        # 상태 메시지 끝에 붙일 말(현장 수정본 보관, 화면 빌드 건너뜀)
+STASH_NAME=""   # 업데이트가 치워 둔 현장 수정본(git stash)의 이름
+restore_local() { # 되돌렸으면 업데이트 전에 있던 현장 수정본도 되살린다
+  [ -n "$STASH_NAME" ] || return 0
+  local ref; ref="$(g stash list 2>/dev/null | grep -F "$STASH_NAME" | head -1 | cut -d: -f1)"
+  [ -n "$ref" ] || return 0
+  if g stash pop "$ref" >> "$LOG_FILE" 2>&1; then
+    log "현장에서 고친 파일을 되살렸습니다($STASH_NAME)."; STASH_NAME=""; NOTES=""
+  else
+    g checkout -q -- . >> "$LOG_FILE" 2>&1 || true     # 반쯤 적용된 것은 걷어 낸다(보관본은 그대로 남는다)
+    log "주의: 보관한 현장 수정본을 되살리지 못했습니다 — git -C $REPO stash list 에서 $STASH_NAME 확인"
+  fi
+}
+rollback() { # 이유 [되돌린 버전으로 표시할지=true]
+  log "이전 버전으로 되돌립니다: $1"
+  as_owner env NO_COLOR=1 bash "$SCRIPT_DIR/aivis-update.sh" --rollback --no-restart >> "$LOG_FILE" 2>&1 \
+    || { g checkout -q "$FROM" >> "$LOG_FILE" 2>&1 || true; }
+  [ "${2:-true}" = "true" ] && { echo "$TO" > "$BAD_FILE" 2>/dev/null || true; }
+  restore_local
+}
+restart_and_verify() { # FROM → TO 로 파일이 바뀐 상태에서: 재시작 → 정상 확인 → 아니면 되돌린다
+  log "서비스 재시작(${SERVICE:-없음})"
+  if ! restart_service; then
+    # 돌고 있는 프로그램은 아직 이전 버전이다. 기억해 두고 다음 실행 때 재시작한다(종전엔 '이미 최신' 이라 넘어갔다).
+    echo "$TO" > "$PENDING_FILE" 2>/dev/null || true
+    finish 1 failed "새 버전 파일은 받았지만 재시작하지 못했습니다 — 다음 자동 업데이트 때 다시 시도합니다. 지금 하려면: bash scripts/aivis.sh restart"
+  fi
+  rm -f "$PENDING_FILE" 2>/dev/null
+  if healthy; then
+    rm -f "$BAD_FILE" 2>/dev/null
+    finish 0 updated "새 버전으로 바꿨습니다: $(g log -1 --format='%h %s')$NOTES"
+  fi
+  rollback "재시작 뒤 프로그램이 정상으로 뜨지 않음"
+  restart_service || true
+  if healthy; then
+    finish 1 rolled_back "새 버전(${TO:0:7})이 정상으로 뜨지 않아 이전 버전(${FROM:0:7})으로 되돌렸습니다. 검사는 이전 버전으로 계속됩니다."
+  fi
+  finish 1 failed "새 버전도, 되돌린 이전 버전도 정상으로 뜨지 않습니다 — 점검이 필요합니다(journalctl -u ${SERVICE:-aivis-standalone.service} -n 80)."
+}
+last_good() { # 직전 업데이트 이전 커밋(aivis-update.sh 가 적어 둔다)
+  cat "$AIVIS_HOME/.last_good_commit" 2>/dev/null \
+    || cat "$(g rev-parse --absolute-git-dir 2>/dev/null)/aivis-last-good-commit" 2>/dev/null || true
+}
+up_to_date() { # 메시지 — 받을 것은 없지만, 지난번에 못 한 재시작이 남아 있으면 그것부터 한다
+  if [ -f "$PENDING_FILE" ]; then
+    if [ "$(cat "$PENDING_FILE" 2>/dev/null)" != "$FROM" ]; then
+      rm -f "$PENDING_FILE" 2>/dev/null                    # 그 사이 다른 버전이 됐다 — 지난 표식
+    elif [ "$MODE" = "check" ]; then
+      echo "재시작 대기: 새 버전(${FROM:0:7}) 파일은 받았고 재시작만 남았습니다."; exit 0
+    else
+      if ! $FORCE && [ "$(idle_minutes)" -lt "$IDLE_MIN" ] 2>/dev/null; then
+        finish 0 skipped "새 버전(${FROM:0:7}) 파일은 받았고 재시작만 남았습니다 — 검사 중이라 다음에 재시작합니다."
+      fi
+      log "지난번에 못 한 재시작을 다시 합니다(${FROM:0:7})."
+      TO="$FROM"; PREV="$(last_good)"; [ -n "$PREV" ] && FROM="$PREV"
+      restart_and_verify
+    fi
+  fi
+  finish 0 up_to_date "$1"
+}
 
 # 2) 새 버전
 FROM="$(g rev-parse HEAD)"
@@ -226,9 +298,9 @@ if ! g fetch origin --prune >/dev/null 2>&1; then
 fi
 g rev-parse --verify -q "origin/$AIVIS_BRANCH" >/dev/null || finish 1 failed "원격 브랜치 origin/$AIVIS_BRANCH 가 없습니다."
 TO="$(g rev-parse "origin/$AIVIS_BRANCH")"
-if [ "$TO" = "$FROM" ]; then finish 0 up_to_date "이미 최신 버전입니다."; fi
+if [ "$TO" = "$FROM" ]; then up_to_date "이미 최신 버전입니다."; fi
 if g merge-base --is-ancestor "$TO" "$FROM" 2>/dev/null; then
-  finish 0 up_to_date "설치본이 원격보다 앞서 있습니다(받을 것 없음)."
+  up_to_date "설치본이 원격보다 앞서 있습니다(받을 것 없음)."
 fi
 AHEAD="$(g rev-list --count "$FROM..$TO" 2>/dev/null || echo '?')"
 log "새 버전 ${AHEAD}개: $(g log -1 --format='%h %s' "$TO")"
@@ -241,7 +313,7 @@ fi
 # 4) 자동 시험 통과 여부
 if [ "$REQUIRE_CI" = "true" ] && ! $FORCE; then
   URL="$(g config --get remote.origin.url 2>/dev/null || echo "")"
-  SLUG="$(printf '%s' "$URL" | sed -nE 's#.*github\.com[:/]+([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')"
+  SLUG="$(printf '%s' "$URL" | sed -E 's#/+$##' | sed -nE 's#.*github\.com[:/]+([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')"
   if [ -z "$SLUG" ]; then
     log "GitHub 저장소가 아니라 자동 시험 결과를 확인하지 않습니다($URL)."
   else
@@ -295,14 +367,17 @@ fi
 
 # 7) 코드 받기 + 다시 만들기(재시작은 아직 하지 않는다 — 기존 프로그램이 계속 돈다)
 log "업데이트 적용 시작: ${FROM:0:7} → ${TO:0:7}"
-rollback() { # 이유
-  log "이전 버전으로 되돌립니다: $1"
-  as_owner env NO_COLOR=1 bash "$SCRIPT_DIR/aivis-update.sh" --rollback --no-restart >> "$LOG_FILE" 2>&1 \
-    || { g checkout -q "$FROM" >> "$LOG_FILE" 2>&1 || true; }
-  echo "$TO" > "$BAD_FILE" 2>/dev/null || true
-}
-if ! as_owner env NO_COLOR=1 bash "$SCRIPT_DIR/aivis-update.sh" --no-restart >> "$LOG_FILE" 2>&1; then
-  if [ "$(g rev-parse HEAD)" != "$FROM" ]; then rollback "설치(빌드) 단계 실패"; fi
+UPD_OUT="$(mktemp 2>/dev/null || echo "$STATE_DIR/auto.update.out")"
+as_owner env NO_COLOR=1 bash "$SCRIPT_DIR/aivis-update.sh" --no-restart > "$UPD_OUT" 2>&1; UPD_RC=$?
+cat "$UPD_OUT" >> "$LOG_FILE" 2>/dev/null
+# 업데이트가 조용히 한 일을 상태에 남긴다 — 화면에는 '새 버전으로 바꿨습니다' 만 보였다(2026-12-11).
+STASH_NAME="$(sed -n 's/.*보관합니다(stash): \(aivis-update-[0-9-]*\).*/\1/p' "$UPD_OUT" 2>/dev/null | head -1)"
+[ -n "$STASH_NAME" ] && NOTES="$NOTES · 이 파이에서 고친 파일은 지우지 않고 보관(stash)했습니다($STASH_NAME)"
+grep -q "화면 빌드를 건너뜁니다" "$UPD_OUT" 2>/dev/null \
+  && NOTES="$NOTES · 주의: npm 이 없어 화면 빌드를 건너뛰었습니다 — 화면은 이전 버전 그대로입니다(sudo apt install -y nodejs npm)"
+rm -f "$UPD_OUT" 2>/dev/null
+if [ "$UPD_RC" -ne 0 ]; then
+  if [ "$(g rev-parse HEAD)" != "$FROM" ]; then rollback "설치(빌드) 단계 실패"; else restore_local; fi
   finish 1 failed "새 버전(${TO:0:7}) 설치에 실패해 이전 버전을 그대로 씁니다. 로그: $LOG_FILE"
 fi
 
@@ -310,22 +385,15 @@ fi
 if ! $FORCE; then
   WAIT_END=$(( $(date +%s) + RESTART_WAIT_MIN * 60 ))
   while [ "$(idle_minutes)" -lt 2 ] 2>/dev/null && [ "$(date +%s)" -lt "$WAIT_END" ]; do
-    log "검사가 돌고 있어 재시작을 잠시 미룹니다…"; sleep 60
+    log "검사가 돌고 있어 재시작을 잠시 미룹니다…"; sleep "${AIVIS_AUTOUPDATE_WAIT_POLL_S:-60}"
   done
-fi
-log "서비스 재시작(${SERVICE:-없음})"
-if ! restart_service; then
-  finish 1 failed "새 버전 파일은 받았지만 재시작하지 못했습니다 — bash scripts/aivis.sh restart 를 실행하세요."
+  # 끝까지 검사가 이어지면 억지로 재시작하지 않는다(종전엔 기다린 뒤 그냥 재시작했다 — 검사가 끊긴다).
+  # 받아 둔 파일은 이전 버전으로 되돌려 '돌고 있는 프로그램 = 디스크의 파일' 을 지키고, 다음에 다시 시도한다.
+  if [ "$(idle_minutes)" -lt 2 ] 2>/dev/null; then
+    rollback "검사가 계속되어 재시작하지 않음" false
+    finish 0 skipped "검사가 계속되고 있어 이번에는 적용하지 않았습니다(새 버전 ${TO:0:7}). 다음에 다시 시도합니다."
+  fi
 fi
 
-# 9) 정상 확인 → 아니면 되돌린다
-if healthy; then
-  rm -f "$BAD_FILE" 2>/dev/null
-  finish 0 updated "새 버전으로 바꿨습니다: $(g log -1 --format='%h %s')"
-fi
-rollback "재시작 뒤 프로그램이 정상으로 뜨지 않음"
-restart_service || true
-if healthy; then
-  finish 1 rolled_back "새 버전(${TO:0:7})이 정상으로 뜨지 않아 이전 버전(${FROM:0:7})으로 되돌렸습니다. 검사는 이전 버전으로 계속됩니다."
-fi
-finish 1 failed "새 버전도, 되돌린 이전 버전도 정상으로 뜨지 않습니다 — 점검이 필요합니다(journalctl -u ${SERVICE:-aivis-standalone.service} -n 80)."
+# 9) 재시작 → 정상 확인 → 아니면 되돌린다
+restart_and_verify

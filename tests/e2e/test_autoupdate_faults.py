@@ -61,8 +61,8 @@ class FaultSite(Site):
         return {k: v for k, v in e.items() if v is not None}
 
     def run(self, *args: str, healthy: str = "true", **env: str) -> subprocess.CompletedProcess:
-        """자동 업데이트 1회. 같은 PC 에서 다른 사람이 aivis-update.sh 를 돌리는 중이면(스크립트가 pgrep 으로
-        PC 전체를 본다) '수동 업데이트 진행 중' 으로 건너뛰므로, 그때만 잠깐 기다렸다 다시 한다."""
+        """자동 업데이트 1회. '수동 업데이트 진행 중' 으로 건너뛰면 잠깐 기다렸다 다시 한다(지금은 저장소별 잠금이라
+        다른 저장소의 업데이트에는 걸리지 않는다 — 종전 pgrep 방식의 흔적)."""
         r = None
         for _ in range(60):
             r = subprocess.run(["bash", str(self.pi / "scripts/aivis-autoupdate.sh"), *args],
@@ -196,8 +196,6 @@ def test_local_changes_are_stashed_not_lost(site: FaultSite) -> None:
     assert "stash" in site.log()
 
 
-@pytest.mark.xfail(reason="결함 D-03: 자동 업데이트가 로컬 수정본을 stash 로 치운 사실이 상태(auto.json)에 없다 — "
-                          "대시보드에서는 '새 버전으로 바꿨습니다' 만 보인다")
 def test_local_changes_are_reported_in_status(site: FaultSite) -> None:
     (site.pi / "VERSION").write_text("현장에서 고침\n")
     site.release("2")
@@ -206,8 +204,6 @@ def test_local_changes_are_reported_in_status(site: FaultSite) -> None:
     assert "보관" in msg or "stash" in msg, msg
 
 
-@pytest.mark.xfail(reason="결함 D-03: 새 버전이 비정상이라 되돌려도 현장 수정본은 stash 에 남은 채 돌아오지 않는다 — "
-                          "'이전 버전으로 되돌렸습니다' 라고 하지만 업데이트 전과 같은 상태가 아니다")
 def test_rollback_restores_local_changes(site: FaultSite) -> None:
     (site.pi / "site-note.txt").write_text("현장 메모\n")       # 예: 저장소 폴더에 둔 보정 파일
     site.release("2")
@@ -271,8 +267,6 @@ def test_remote_moved_backwards_is_not_a_downgrade(site: FaultSite) -> None:
     assert st["last_applied"] == v2, "건너뛴 실행이 '마지막 적용' 기록을 지우면 안 된다"
 
 
-@pytest.mark.xfail(reason="결함 D-01: 원격 main 이 다시 쓰이면(force push — 같은 조상에서 갈라짐) 설치본이 매일 "
-                          "'설치에 실패' 로 끝나고 영영 새 버전을 받지 못한다(빨리감기 불가). 되돌린 버전 표식도 안 남아 매일 반복")
 def test_rewritten_remote_history_still_converges(site: FaultSite) -> None:
     v1 = _git(site.dev, "rev-parse", "HEAD")
     site.release("2")
@@ -412,8 +406,6 @@ def test_manual_rollback_rebuilds_what_changed(site: FaultSite) -> None:
     assert (site.pi / "services/api/requirements.txt").read_text() == "fastapi==1\n"
 
 
-@pytest.mark.xfail(reason="결함 D-04: 수동 업데이트를 '이미 최신' 상태에서 한 번 더 돌리면 되돌릴 지점이 현재 버전으로 "
-                          "덮어써진다 → 그 뒤 --rollback 은 아무것도 되돌리지 않고 '되돌리기 완료' 라고 한다")
 def test_second_manual_update_keeps_the_rollback_point(site: FaultSite) -> None:
     old = site.head()
     site.release("2")
@@ -424,8 +416,6 @@ def test_second_manual_update_keeps_the_rollback_point(site: FaultSite) -> None:
     assert site.head() == old, "두 번 눌렀다고 되돌릴 곳을 잃으면 안 된다"
 
 
-@pytest.mark.xfail(reason="결함 D-05: 데이터 폴더(AIVIS_HOME)에 쓸 수 없을 때 되돌림 기록 위치가 '.git/…'(실행한 폴더 기준 "
-                          "상대 경로)라, 저장소 밖에서 실행하면 기록이 안 남아 --rollback 이 '기록이 없습니다' 로 끝난다")
 def test_rollback_record_when_home_is_not_writable(site: FaultSite, tmp_path: Path) -> None:
     old = site.head()
     site.release("2")
@@ -538,8 +528,6 @@ def test_paths_with_spaces_update_and_rollback(spaced: FaultSite) -> None:
 # =============================================================================
 # 9. 재시작 실패 / 되돌린 버전도 안 뜸
 # =============================================================================
-@pytest.mark.xfail(reason="결함 D-06: 재시작 명령이 실패하면 새 버전 파일만 받아 둔 채 끝난다. 다음 날은 '이미 최신' 이라 "
-                          "다시 시도하지 않는다 → 돌고 있는 프로그램은 계속 이전 버전인데 화면은 최신이라고 한다")
 def test_failed_restart_is_retried_next_run(site: FaultSite) -> None:
     site.release("2")
     r = site.run(AIVIS_AUTOUPDATE_RESTART_CMD="exit 1")
@@ -598,8 +586,6 @@ def test_inspecting_is_detected_for_timestamp_formats(site: FaultSite, fmt: str)
     assert site.version() == "1" and site.restart_count() == 0
 
 
-@pytest.mark.xfail(reason="결함 D-07: 검사시각이 소수점 없이 '+00:00' 으로 끝나면(초 단위로 떨어진 시각) 해석에 실패해 "
-                          "'검사 안 함'으로 본다 → 검사 중에 재시작할 수 있다. 지금 sqlite 운영 형식에서는 나지 않는다")
 def test_inspecting_is_detected_for_offset_without_fraction(site: FaultSite) -> None:
     site.release("2")
     db = site.home / "db/aivis.db"
@@ -709,9 +695,7 @@ def test_ci_gate_unreachable_server_is_a_skip(site: FaultSite) -> None:
     "git@github.com:acme/aivis.git",
     "https://github.com/acme/aivis",
     "ssh://git@github.com/acme/aivis.git",
-    pytest.param("https://github.com/acme/aivis/", marks=pytest.mark.xfail(
-        reason="결함 D-08: 원격 주소가 '/' 로 끝나면 GitHub 저장소로 알아보지 못해 자동 시험 확인을 건너뛰고 "
-               "실패한 버전도 그대로 적용한다")),
+    "https://github.com/acme/aivis/",
 ])
 def test_ci_gate_recognises_github_url_forms(site: FaultSite, url: str) -> None:
     """원격 주소 꼴이 달라도 자동 시험 확인을 건너뛰면 안 된다(실패한 버전은 적용하지 않는다)."""
@@ -827,8 +811,6 @@ def test_root_timer_leaves_no_root_owned_files(tmp_path_factory: pytest.TempPath
 # =============================================================================
 # 14. 화면 빌드 도구(npm)가 타이머의 PATH 에 없을 때
 # =============================================================================
-@pytest.mark.xfail(reason="결함 D-10: 화면(HMI·대시보드) 코드가 바뀌었는데 npm 을 못 찾으면 화면 빌드를 건너뛰고도 "
-                          "'새 버전으로 바꿨습니다' 로 끝난다 — 새 API + 옛 화면이 섞인 채 운영된다(상태에 흔적 없음)")
 def test_missing_npm_is_not_reported_as_full_success(site: FaultSite) -> None:
     site.release_file("apps/hmi/src/main.tsx", "export {}\n", "v2")
     keep = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and not (Path(d) / "npm").exists()]
@@ -865,8 +847,6 @@ def test_new_version_with_broken_update_script_is_still_rolled_back(site: FaultS
     assert r.returncode == 0 and site.status()["result"] == "updated" and site.version() == "3"
 
 
-@pytest.mark.xfail(reason="결함 D-12: 잠금을 잡는 줄(exec 9>… 2>/dev/null)이 스크립트 전체의 오류 출력을 버린다 — "
-                          "그 뒤에 난 오류는 journalctl 에 남지 않는다")
 def test_errors_after_lock_still_reach_the_journal(site: FaultSite) -> None:
     """잠금을 잡은 뒤에도 오류 출력(stderr)이 보여야 한다 — 타이머 로그(journalctl)에서 원인을 찾을 수 있게."""
     site.release("2")
@@ -878,10 +858,61 @@ def test_errors_after_lock_still_reach_the_journal(site: FaultSite) -> None:
 # =============================================================================
 # 16. 업데이트가 치우면 안 되는 것 — API 의 저장 실패 백업 폴더(정적 확인)
 # =============================================================================
-@pytest.mark.xfail(reason="결함 S-03: API 의 저장 실패 백업 폴더 기본값이 저장소 안(services/api/local_queue)이고 "
-                          ".gitignore 에도 없다 → 업데이트의 git stash -u 가 '로컬 수정본'으로 보고 치워 버린다(백업한 검사결과가 "
-                          "stash 속으로 사라진다). 런처도 AIVIS_LOCAL_QUEUE_DIR 을 데이터 폴더로 지정하지 않는다")
 def test_api_backup_queue_is_safe_from_updates() -> None:
     launcher = (REPO / "scripts/aivis-standalone.sh").read_text(encoding="utf-8")
     ignored = subprocess.run(["git", "-C", str(REPO), "check-ignore", "-q", "services/api/local_queue/x.json"]).returncode == 0
     assert "AIVIS_LOCAL_QUEUE_DIR" in launcher or ignored
+
+
+# =============================================================================
+# 17. 검사가 계속되면 억지로 재시작하지 않는다(2026-12-11)
+# =============================================================================
+def test_never_restarts_while_inspection_continues(site: FaultSite) -> None:
+    """파일을 받은 뒤에도 검사가 이어지면: 재시작하지 않고, 받은 파일은 이전 버전으로 되돌리고, 다음에 다시 시도한다.
+    (종전에는 30분 기다린 뒤 그냥 재시작했다 — 검사가 끊긴다.)"""
+    site.release("2")
+    db = site.home / "db/aivis.db"
+    db.parent.mkdir(parents=True)
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE inspection (inspected_at TEXT)")
+    con.execute("INSERT INTO inspection VALUES (?)", (datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f"),))
+    con.commit()
+    con.close()
+    # 적용 조건(마지막 검사 후 N분)은 통과시키고, 재시작 직전 확인에서 걸리게 한다.
+    r = site.run(AIVIS_AUTOUPDATE_IDLE_MIN="0", AIVIS_AUTOUPDATE_RESTART_WAIT_MIN="0")
+    assert r.returncode == 0, r.stdout[-400:] + r.stderr[-400:]
+    st = site.status()
+    assert st["result"] == "skipped" and "검사가 계속" in st["message"], st
+    assert site.version() == "1" and site.restart_count() == 0
+    assert not (site.home / "update/auto.bad_commit").exists(), "되돌린 버전으로 표시하면 다음에 다시 받지 않는다"
+    # 검사가 멈춘 뒤 다음 실행에서는 적용된다.
+    con = sqlite3.connect(db)
+    con.execute("DELETE FROM inspection")
+    con.commit()
+    con.close()
+    r = site.run()
+    assert r.returncode == 0 and site.status()["result"] == "updated" and site.version() == "2"
+    assert site.restart_count() == 1
+
+
+def test_manual_update_lock_is_per_repository(site: FaultSite, tmp_path: Path) -> None:
+    """'수동 업데이트 진행 중' 은 이 저장소의 잠금으로만 판단한다 — 명령줄에 경로 문자열만 든 무관한 프로세스에
+    걸리지 않고, 실제로 이 저장소의 잠금이 잡혀 있을 때만 비킨다."""
+    site.release("2")
+    decoy = subprocess.Popen(["bash", "-c", "sleep 30 # scripts/aivis-update.sh"])
+    try:
+        r = subprocess.run(["bash", str(site.pi / "scripts/aivis-autoupdate.sh"), "--check"], capture_output=True,
+                           text=True, env=site._env(), timeout=60)
+        assert _BUSY not in r.stdout + r.stderr
+    finally:
+        decoy.kill()
+    lock = Path(_git(site.pi, "rev-parse", "--absolute-git-dir")) / "aivis-update.lock"
+    holder = subprocess.Popen(["flock", str(lock), "sleep", "30"])
+    try:
+        time.sleep(0.5)
+        r = subprocess.run(["bash", str(site.pi / "scripts/aivis-autoupdate.sh")], capture_output=True, text=True,
+                           env=site._env(), timeout=60)
+        assert site.status()["result"] == "skipped" and _BUSY in site.status()["message"]
+        assert site.version() == "1"
+    finally:
+        holder.kill()

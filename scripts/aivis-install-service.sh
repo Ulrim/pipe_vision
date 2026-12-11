@@ -70,6 +70,8 @@ say()  { echo "$*"; }
 ok()   { echo "[성공] $*"; }
 warn() { echo "[주의] $*"; }
 die()  { echo "[실패] $*" >&2; exit 1; }
+# systemd 유닛의 ExecStart 는 공백에서 잘린다 — 공백 든 경로에 설치하면 서비스가 뜨지 않으니 등록 전에 막는다.
+case "$REPO" in *[[:space:]]*) die "설치 폴더 경로에 공백이 있어 서비스로 등록할 수 없습니다: '$REPO' — 공백 없는 경로(예: /opt/aivis)로 옮긴 뒤 다시 실행하세요." ;; esac
 
 command -v systemctl >/dev/null 2>&1 \
   || die "이 시스템에는 systemd(systemctl)가 없습니다. 부팅 자동시작 대신 'bash scripts/aivis.sh start' 를 사용하세요."

@@ -285,7 +285,8 @@ cmd_autoupdate() {
          ok "자동 업데이트를 껐습니다. 수동 업데이트(메뉴·대시보드)는 그대로 됩니다." ;;
     status) say "$(autoupdate_brief)"
             bash "$SCRIPT_DIR/aivis-autoupdate.sh" --status
-            command -v systemctl >/dev/null 2>&1 && systemctl list-timers aivis-autoupdate.timer --no-pager 2>/dev/null | sed -n '1,3p' ;;
+            if command -v systemctl >/dev/null 2>&1; then systemctl list-timers aivis-autoupdate.timer --no-pager 2>/dev/null | sed -n '1,3p' || true; fi
+            return 0 ;;
     check) bash "$SCRIPT_DIR/aivis-autoupdate.sh" --check ;;
     now)   shift || true; if [ "$(id -u)" = "0" ]; then bash "$SCRIPT_DIR/aivis-autoupdate.sh" "$@"; else sudo -E bash "$SCRIPT_DIR/aivis-autoupdate.sh" "$@"; fi ;;
     *) err "사용법: aivis.sh autoupdate on|off|status|check|now"; return 2 ;;

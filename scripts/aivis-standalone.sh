@@ -85,6 +85,17 @@ fi
 
 mkdir -p "$IMAGES_DIR" "$SPOOL_DIR" "$(dirname "$DB_PATH")"
 
+# --- 저장 실패 백업 폴더(API 가 DB 에 못 쓴 검사결과를 잠시 두는 곳) ---------------
+# 기본값이 저장소 안(services/api/local_queue)이라, 업데이트의 `git stash -u` 가 '이 파이에서 생긴 파일'로 보고
+# 치워 버렸다(백업한 검사결과가 stash 속으로 사라진다). 데이터 폴더로 옮기고, 전에 쌓인 것이 있으면 데려온다(2026-12-11).
+QUEUE_DIR="${AIVIS_LOCAL_QUEUE_DIR:-$AIVIS_HOME/queue}"
+mkdir -p "$QUEUE_DIR"
+OLD_QUEUE="$REPO/services/api/local_queue"
+if [ "$QUEUE_DIR" != "$OLD_QUEUE" ] && [ -d "$OLD_QUEUE" ]; then
+  find "$OLD_QUEUE" -maxdepth 1 -type f -name '*.json' -exec mv -n {} "$QUEUE_DIR"/ \; 2>/dev/null || true
+fi
+export AIVIS_LOCAL_QUEUE_DIR="$QUEUE_DIR"
+
 # --- 토큰 서명키(JWT_SECRET) -------------------------------------------------
 # 종전 기본값은 공개 저장소에 그대로 적혀 있었다 — 그 값으로 서명하면 같은 네트워크의 누구나
 # 관리자 로그인 토큰을 만들어 낼 수 있다. 값이 없거나 그 옛 기본값이면 이 장비만의 무작위 값을

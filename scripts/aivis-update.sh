@@ -100,7 +100,15 @@ if { [ -d "$AIVIS_HOME" ] || { ! $DRY_RUN && mkdir -p "$AIVIS_HOME" 2>/dev/null;
   STATE_FILE="$AIVIS_HOME/.last_good_commit"
 else
   # 데이터 루트가 없거나 권한이 없으면 저장소의 .git 안에 기록(작업 트리 오염 없음)
-  STATE_FILE="$(git -C "$REPO" rev-parse --git-dir)/aivis-last-good-commit"
+  STATE_FILE="$(git -C "$REPO" rev-parse --absolute-git-dir)/aivis-last-good-commit"
+fi
+
+# --- 한 번에 하나만 ----------------------------------------------------------
+# 잠금 파일은 저장소의 .git 안에 둔다. 자동 업데이트(aivis-autoupdate.sh)는 이 잠금이 잡혀 있으면 비킨다 —
+# 종전엔 pgrep 으로 PC 전체 명령줄을 훑어, 경로 문자열만 든 무관한 프로세스에도 건너뛰었다(2026-12-11).
+UPDATE_LOCK="$(git -C "$REPO" rev-parse --absolute-git-dir)/aivis-update.lock"
+if ! $DRY_RUN && command -v flock >/dev/null 2>&1 && { exec 8>"$UPDATE_LOCK"; } 2>/dev/null; then
+  flock -n 8 || die "다른 업데이트가 진행 중입니다. 끝난 뒤 다시 실행하세요."
 fi
 
 run() { # 실제 실행(드라이런이면 표시만)
@@ -210,13 +218,24 @@ if $DRY_RUN; then
   info "${C_Y}(모의)${C_0} git checkout -B $AIVIS_BRANCH $REMOTE_REF"
 else
   if [ "$PREV_BRANCH" = "$AIVIS_BRANCH" ]; then
-    git -C "$REPO" merge --ff-only "$REMOTE_REF" \
-      || die "[2/5] 브랜치 갱신 실패(빨리감기 불가). 되돌리기:  git -C '$REPO' checkout -B $AIVIS_BRANCH $REMOTE_REF --force"
+    if ! git -C "$REPO" merge --ff-only "$REMOTE_REF" 2>/dev/null; then
+      # 원격 이력이 다시 쓰였거나(force push) 이 파이에만 있는 커밋이 있다 — 빨리감기가 안 된다.
+      # 이 파이의 커밋은 지우지 않고 이름표를 붙여 남긴 뒤 원격 버전으로 맞춘다(종전엔 매일 실패만 반복했다).
+      KEEP_REF="aivis-local-$(date +%Y%m%d-%H%M%S)"
+      git -C "$REPO" branch -f "$KEEP_REF" "$PREV_COMMIT" >/dev/null 2>&1 \
+        && warn "원격 이력과 갈라져 있어 원격 버전으로 맞춥니다. 이 파이의 이전 상태는 '$KEEP_REF' 브랜치에 남깁니다."
+      git -C "$REPO" checkout -B "$AIVIS_BRANCH" "$REMOTE_REF" \
+        || die "[2/5] 브랜치 갱신 실패(빨리감기 불가). 되돌리기:  git -C '$REPO' checkout -B $AIVIS_BRANCH $REMOTE_REF --force"
+    fi
   else
     git -C "$REPO" checkout -B "$AIVIS_BRANCH" "$REMOTE_REF" \
       || die "[2/5] 브랜치 전환 실패 — 위 git 메시지를 확인하세요."
   fi
-  echo "$PREV_COMMIT" > "$STATE_FILE" 2>/dev/null || warn "롤백 기록 저장 실패: $STATE_FILE"
+  # 받을 것이 없었으면 되돌릴 지점을 건드리지 않는다 — 종전엔 '이미 최신' 에서 한 번 더 돌리면 현재 커밋으로
+  # 덮여 --rollback 이 아무것도 되돌리지 않았다(2026-12-11).
+  if [ "$(git -C "$REPO" rev-parse HEAD)" != "$PREV_COMMIT" ]; then
+    echo "$PREV_COMMIT" > "$STATE_FILE" 2>/dev/null || warn "롤백 기록 저장 실패: $STATE_FILE"
+  fi
   ok "코드 갱신 완료 → $(git -C "$REPO" log -1 --format='%h %s')"
   info "문제가 생기면 되돌리기:  bash scripts/aivis-update.sh --rollback"
 fi
