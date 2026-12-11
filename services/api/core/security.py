@@ -1,6 +1,7 @@
 """인증/RBAC 유틸 (CLAUDE.md §5 M14). JWT + 비밀번호 해시 + 역할 가드."""
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -43,6 +44,57 @@ class CurrentUser:
         self.role = role
 
 
+# ---- 계정 확인 (결함 S-04, 2026-12-11) ------------------------------------------------
+# 종전엔 서명만 맞으면 통과했다 — 서명키를 아는 사람은 **없는 계정**의 admin 토큰을 만들 수 있었고,
+# 계정을 비활성으로 바꾸거나 권한을 낮춰도 이미 발급된 토큰은 만료(기본 8시간)까지 그대로 통했다.
+# 이제 요청마다 계정이 실제로 있고, 켜져 있고, 토큰의 권한이 지금 권한과 같은지 본다(PK 조회 1회).
+#
+# DB 에 닿지 못할 때: 이 프로세스가 **전에 확인한 적 있는 계정**이면 그때 권한으로 통과시킨다.
+# 상태 화면(/system/status)은 DB 가 죽어도 답해야 하고, DB 가 죽어 있는 동안은 계정을 바꿀 길도
+# 없다. 확인한 적 없는 계정은 503 — 서명만 맞는 토큰을 믿지 않는다.
+_VERIFIED: dict[str, str] = {}          # username -> 마지막으로 확인한 권한
+_VERIFIED_LOCK = threading.Lock()
+
+
+def forget_account(username: str) -> None:
+    """계정이 바뀌었다(비활성·권한 변경·삭제) — DB 장애 때 쓰는 기억에서 지운다."""
+    with _VERIFIED_LOCK:
+        _VERIFIED.pop(username, None)
+
+
+def account_problem(username: str, role: str) -> Optional[tuple[int, str]]:
+    """토큰의 계정이 지금도 유효한가. 유효하면 None, 아니면 (HTTP 상태, 사유)."""
+    from db.base import SessionLocal
+    from db.models import AppUser
+
+    try:
+        db = SessionLocal()
+        try:
+            row = db.get(AppUser, username)
+            found = None if row is None else (bool(row.active), str(row.role))
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 - DB 에 닿지 못했다
+        with _VERIFIED_LOCK:
+            known = _VERIFIED.get(username)
+        if known is not None and known == role:
+            return None
+        return status.HTTP_503_SERVICE_UNAVAILABLE, "계정을 확인할 수 없습니다(DB 에 닿지 않음)"
+    if found is None:
+        forget_account(username)
+        return status.HTTP_401_UNAUTHORIZED, "없는 계정의 토큰"
+    active, db_role = found
+    if not active:
+        forget_account(username)
+        return status.HTTP_401_UNAUTHORIZED, "사용이 중지된 계정"
+    if db_role != role:
+        forget_account(username)
+        return status.HTTP_401_UNAUTHORIZED, "계정 권한이 바뀌었습니다 — 다시 로그인하세요"
+    with _VERIFIED_LOCK:
+        _VERIFIED[username] = db_role
+    return None
+
+
 def get_current_user(token: str | None = Depends(oauth2_scheme)) -> CurrentUser:
     settings = get_settings()
     if not token:
@@ -63,6 +115,9 @@ def get_current_user(token: str | None = Depends(oauth2_scheme)) -> CurrentUser:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="토큰 클레임 누락"
         )
+    problem = account_problem(str(username), str(role))
+    if problem is not None:
+        raise HTTPException(status_code=problem[0], detail=problem[1])
     return CurrentUser(username=username, role=role)
 
 

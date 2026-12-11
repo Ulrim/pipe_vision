@@ -5,6 +5,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from jose import JWTError, jwt
 
 from core.config import get_settings
+from core.security import account_problem
 from ws.hub import hub
 
 router = APIRouter(tags=["ws"])
@@ -24,7 +25,10 @@ def _valid_token(token: str | None) -> bool:
         )
     except JWTError:
         return False
-    return bool(payload.get("sub")) and bool(payload.get("role"))
+    if not payload.get("sub") or not payload.get("role"):
+        return False
+    # 계정이 실제로 있고 켜져 있고 권한이 같은지(2026-12-11, core.security.account_problem).
+    return account_problem(str(payload["sub"]), str(payload["role"])) is None
 
 
 @router.websocket("/ws/live")
