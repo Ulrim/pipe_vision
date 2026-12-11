@@ -82,6 +82,19 @@ AIVIS_RUN_SELFTEST=1 python -m pytest tests/e2e/test_field_selftest.py
 MES 수신→재확인→자재·공정·설비→작업 완료→출하→KPI 반영을 58개 항목으로 확인한다(약 1분, 포트 18000/18100,
 임시 폴더). CI 의 python 작업이 매번 돌린다. 시뮬레이터 카메라 기준이라 **인수 증빙이 아니다.**
 
+### 5) 자동 업데이트·현장 장애 주입 (2026-12-11)
+
+```bash
+python -m pytest tests/e2e/test_autoupdate.py tests/e2e/test_autoupdate_faults.py   # 임시 git 저장소로 실제 스크립트를 돌린다(약 90초)
+AIVIS_RUN_FAULTS=1 python -m pytest tests/e2e/test_field_faults.py                  # 실제 프로세스를 죽였다 살린다(약 100초, 포트 19000/19100)
+```
+
+- `test_autoupdate_faults.py` — 설치 실패·로컬 수정본·인터넷 없음·force push·동시 실행·`--force`·되돌린 뒤 수동 업데이트·
+  상태 파일·공백 경로·root 타이머·CI 확인. 항상 돈다.
+- `test_field_faults.py` — 검사 중 API 재시작(스풀 재전송), MES 꺼졌다 켜짐, 중복 전송, DB 디스크 가득(tmpfs — root 필요).
+- `xfail` 로 표시된 시험은 **확인된 결함**이다(번호는 `docs/RELEASE_CHECKLIST.md` §3). 고쳐지면 XPASS 로 보인다 → 표식을 지운다.
+- 출하 전 점검표와 오늘 결과: `docs/RELEASE_CHECKLIST.md`.
+
 ## 실데이터 사용 (선택, 부록 A.6)
 
 SAT 는 `AIVIS_DATASET_DIR` 가 설정되고 존재하면 합성 대신 **실데이터**를 우선
