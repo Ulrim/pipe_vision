@@ -288,7 +288,14 @@ cmd_autoupdate() {
             if command -v systemctl >/dev/null 2>&1; then systemctl list-timers aivis-autoupdate.timer --no-pager 2>/dev/null | sed -n '1,3p' || true; fi
             return 0 ;;
     check) bash "$SCRIPT_DIR/aivis-autoupdate.sh" --check ;;
-    now)   shift || true; if [ "$(id -u)" = "0" ]; then bash "$SCRIPT_DIR/aivis-autoupdate.sh" "$@"; else sudo -E bash "$SCRIPT_DIR/aivis-autoupdate.sh" "$@"; fi ;;
+    now)   shift || true
+           if [ "$(id -u)" = "0" ]; then bash "$SCRIPT_DIR/aivis-autoupdate.sh" "$@"
+           else
+             # `sudo -E` 는 환경 보존을 지원하지 않는 sudo(sudo-rs 등)에서 무시된다 — 필요한 설정만 골라 직접 넘긴다.
+             local kv; local -a envs=()
+             while IFS= read -r kv; do envs+=("$kv"); done < <(env | grep -E '^(AIVIS_[A-Z0-9_]+|NO_COLOR)=' || true)
+             sudo env "${envs[@]}" bash "$SCRIPT_DIR/aivis-autoupdate.sh" "$@"
+           fi ;;
     *) err "사용법: aivis.sh autoupdate on|off|status|check|now"; return 2 ;;
   esac
 }

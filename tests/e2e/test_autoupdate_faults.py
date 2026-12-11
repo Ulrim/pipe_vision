@@ -720,7 +720,7 @@ def test_menu_off_on_status_check(site: FaultSite) -> None:
     assert r.returncode == 0 and (site.home / "update/auto.off").exists()
     assert site.run().returncode == 0 and site.version() == "1", "끈 뒤에는 타이머가 불러도 아무것도 하지 않는다"
     r = site.menu("autoupdate", "status")
-    assert "꺼짐" in r.stdout       # 종료 코드는 보지 않는다 — systemd 가 안 도는 곳(컨테이너)에서는 1 이다(결함 D-09, 낮음)
+    assert "꺼짐" in r.stdout and r.returncode == 0       # 종료 코드 0(결함 D-09 수정 — systemd 가 안 도는 곳에서도)
     r = site.menu("autoupdate", "on")
     assert r.returncode == 0 and not (site.home / "update/auto.off").exists()
     r = site.menu("autoupdate", "check")
@@ -813,8 +813,13 @@ def test_root_timer_leaves_no_root_owned_files(tmp_path_factory: pytest.TempPath
 # =============================================================================
 def test_missing_npm_is_not_reported_as_full_success(site: FaultSite) -> None:
     site.release_file("apps/hmi/src/main.tsx", "export {}\n", "v2")
-    keep = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and not (Path(d) / "npm").exists()]
-    if any((Path(d) / "npm").exists() for d in keep) or not all(shutil.which(t, path=os.pathsep.join(keep))
+    def has_npm(d: str) -> bool:
+        try:
+            return (Path(d) / "npm").exists()
+        except OSError:                      # 읽을 수 없는 PATH 폴더(권한) — npm 이 있다고 보고 뺀다
+            return True
+    keep = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and not has_npm(d)]
+    if any(has_npm(d) for d in keep) or not all(shutil.which(t, path=os.pathsep.join(keep))
                                                                 for t in ("git", "bash", "python3", "flock")):
         pytest.skip("npm 만 빼고 PATH 를 만들 수 없는 환경")
     r = site.run(PATH=os.pathsep.join(keep))
