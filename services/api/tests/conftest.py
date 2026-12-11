@@ -19,6 +19,8 @@ os.environ["AIVIS_SEED_ON_STARTUP"] = "false"
 os.environ["MES_MODE"] = "table"
 # 워치독 스레드는 테스트가 직접 run_watchdog_once 로 돌린다(결정성).
 os.environ["MES_WATCHDOG_ENABLED"] = "false"
+# 로컬 큐 주기 재처리도 마찬가지 — 시험이 직접 drain_to_db 로 돌린다(2026-12-11).
+os.environ["AIVIS_LOCAL_QUEUE_RETRY_S"] = "0"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -52,6 +54,27 @@ def _setup_db():
     finally:
         db.close()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _clean_local_queue():
+    """시험마다 로컬 큐(저장 실패 백업)를 비운다(2026-12-11).
+
+    백업이 남아 있으면 /health·/system/status·KPI 가 '밀린 검사결과가 있다' 고 답한다 — 앞 시험이
+    남긴 파일이 뒤 시험의 저장률·오류 목록을 바꾸지 않게 한다.
+    """
+    yield
+    from core import local_queue
+
+    qdir = os.environ["AIVIS_LOCAL_QUEUE_DIR"]
+    if os.path.isdir(qdir):
+        for name in os.listdir(qdir):
+            if name.startswith("insp_"):
+                try:
+                    os.remove(os.path.join(qdir, name))
+                except OSError:
+                    pass
+    local_queue.reset_state_for_tests()
 
 
 @pytest.fixture

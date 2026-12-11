@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from aivis_types import LogCategory, Role
 
-from core import updater
+from core import local_queue, updater
 from core.config import get_settings
 from core.heartbeat import all_beats as heartbeat_all_beats
 from core.logging import write_log
@@ -133,6 +133,13 @@ class InspectionStats(BaseModel):
     last_inspected_at: Optional[datetime] = None  # 검사 이력 없으면 None
     mes_pending: int  # mes_synced=false 누적 건수(연계 백로그)
     mes_held: int = 0  # 그중 보류(행 거부가 재시도 상한을 넘음, 2026-12-01) — 사람이 봐야 한다
+    # ---- 2026-12-11 (결함 S-01): DB 에 넣지 못해 파일로 보관 중인 검사결과 ----
+    #: 건수. 0 이 아니면 위 집계(검사 수·NG 수)에 **아직 안 들어간 검사가 있다**. 자동으로 다시 넣는다.
+    store_pending: int = 0
+    store_oldest_age_s: Optional[float] = None   # 가장 오래 밀린 건의 나이(초)
+    store_last_error: Optional[str] = None       # 마지막으로 못 넣은 사유
+    #: 마지막 저장 시도의 성패: ok | failing | unknown(기동 뒤 시도 없음)
+    db_write: str = "unknown"
 
 
 class MesLinkInfo(BaseModel):
@@ -541,6 +548,23 @@ def system_status(
     except Exception:
         db_state = "down"
         errors = []
+
+    # DB 에 넣지 못한 검사결과(파일 백업). DB 가 죽어 있어도 파일 목록은 읽힌다.
+    # 밀린 게 있으면 recent_errors 맨 앞에 한 줄을 세운다 — DB 를 못 쓰는 동안은 sys_log 에도
+    # 오류가 안 남아, 종전엔 '오류 없음' 으로 보였다(결함 S-01).
+    try:
+        lq = local_queue.status(now)
+        inspection.store_pending = int(lq.get("pending") or 0)
+        inspection.store_oldest_age_s = lq.get("oldest_age_s")
+        inspection.store_last_error = lq.get("last_error")
+        inspection.db_write = lq.get("db_write") or "unknown"
+        if inspection.store_pending:
+            why = f" 마지막 사유: {inspection.store_last_error}" if inspection.store_last_error else ""
+            errors = [RecentError(ts=now, message=(
+                f"DB 에 넣지 못한 검사결과 {inspection.store_pending}건을 파일로 보관 중입니다 — "
+                f"자동으로 다시 넣습니다.{why}"))] + list(errors)[:4]
+    except Exception:  # 상태 화면은 어떤 이유로도 죽지 않는다
+        pass
 
     mes_info = MesLinkInfo(message="DB 에 닿지 않아 연계 상태를 알 수 없습니다.")
     if db_state == "up":

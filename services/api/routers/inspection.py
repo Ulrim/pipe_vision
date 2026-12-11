@@ -126,9 +126,11 @@ def _save_with_backup(
             category=LogCategory.DB,
             message=f"inspection.store {outcome} id={row.id} lot={row.lot} verdict={row.final_verdict}",
         )
+        local_queue.note_store(True)
         return saved, created
     except Exception as exc:
         db.rollback()
+        local_queue.note_store(False, exc)   # /health 의 db_write — 실제 저장이 곧 쓰기 확인이다
         # 저장 실패 로그(M15: error 카테고리). 로그 적재 자체도 실패하면 무시.
         try:
             write_log(
@@ -185,7 +187,8 @@ async def create_inspection(
     """
     outcome = _save_with_backup(result)
     if outcome is None:
-        # 백업됨 — 워치독이 재처리. 데이터는 유실되지 않음.
+        # 백업됨 — API 안의 주기 재처리(core/local_queue.start_retry_loop, 기본 30초)가 다시 넣는다.
+        # 데이터는 유실되지 않음. 밀린 건수는 /health·/system/status·KPI 에 드러난다.
         return {
             "status": "queued",
             "detail": "DB 저장 실패: 로컬 큐 백업됨, 재시도 예정",
@@ -292,17 +295,11 @@ async def broadcast_status(
 def retry_local_queue(
     _user: CurrentUser = Depends(require_role(Role.QUALITY, Role.ADMIN)),
 ):
-    """로컬 큐에 백업된 검사결과를 재저장(워치독/수동 트리거)."""
+    """로컬 큐에 백업된 검사결과를 지금 재저장(수동). 평소에는 API 가 주기적으로 한다(2026-12-11).
 
-    def saver(r: InspectionResult) -> None:
-        db = SessionLocal()
-        try:
-            save_inspection(db, r, mes_mode=get_mes_config().mode)
-        finally:
-            db.close()
-
-    drained = local_queue.drain(saver)
-    return {"drained": drained, "pending": local_queue.pending_count()}
+    응답 `{drained, pending, error}` — `error` 는 아직 못 넣은 건이 있을 때의 사유(없으면 null).
+    """
+    return local_queue.drain_to_db()
 
 
 @router.get("", response_model=list[InspectionResult])

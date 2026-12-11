@@ -303,6 +303,8 @@ export interface KpiSummary {
   claim_count_ytd?: number | null;
   /** 이 달 수집용 LOT(TRAIN-…) 으로 빠진 건수 — KPI 에 안 들어갔다. */
   excluded_training_count?: number | null;
+  /** 그 달에 검사했지만 아직 DB 에 저장되지 않은 건수(파일 백업, 자동 재처리 대기). 저장·연계율 분모에 들어간다. */
+  store_pending_count?: number | null;
 }
 
 /* =========================================================================

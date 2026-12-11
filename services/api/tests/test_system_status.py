@@ -108,6 +108,8 @@ def test_response_schema_contract(client, auth):
     assert set(insp) == {
         "last_hour", "today", "avg_proc_time_ms", "p95_proc_time_ms",
         "last_inspected_at", "mes_pending", "mes_held",
+        # 2026-12-11 추가(결함 S-01): DB 에 넣지 못해 파일로 보관 중인 검사결과
+        "store_pending", "store_oldest_age_s", "store_last_error", "db_write",
     }
     for window in ("last_hour", "today"):
         w = insp[window]

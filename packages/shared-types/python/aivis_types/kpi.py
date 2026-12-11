@@ -108,6 +108,12 @@ class KpiSummary(BaseModel):
         None, ge=0,
         description="수집용 LOT(AIVIS_TRAINING_LOT_PREFIXES, 기본 TRAIN-) 으로 KPI 에서 뺀 건수",
     )
+    # 2026-12-11: 검사는 했는데 DB 에 넣지 못해 파일로 보관 중인 건(자동 재처리 대기).
+    # 저장·연계율의 분모(전체 검사 건수)에 들어간다 — 0 이 아니면 저장률은 100% 가 아니다.
+    store_pending_count: Optional[int] = Field(
+        None, ge=0,
+        description="그 기간에 검사했지만 아직 DB 에 저장되지 않은 건수(파일 백업, 자동 재처리 대기)",
+    )
 
     # 비자동 입력(있으면 함께 노출)
     claim_count: Optional[int] = Field(None, description="Claim 건수(수기 입력)")
